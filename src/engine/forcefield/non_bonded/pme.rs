@@ -123,62 +123,67 @@ impl MdState {
         let scaled_set = &self.pairs_14_scaled;
 
         // Set up pairs ahead of time; conducive to parallel iteration. We skip excluded pairs,
-        // and mark scaled ones. These pairs, in symmetric cases (e.g. std-std), only
-        let pairs_std_std: Vec<_> = (0..n_std)
-            .flat_map(|i_tgt| {
-                self.neighbors_nb
-                    .std_std_csr
-                    .row(i_tgt)
-                    .iter()
-                    .copied()
-                    .map(|j| j as usize)
-                    .filter(move |&j| j > i_tgt) // Ensure stable order
-                    .filter_map(move |i_src| {
-                        if atoms[i_src].bonded_only || atoms[i_tgt].bonded_only {
-                            return None;
-                        }
+        // and mark scaled ones. These pairs, in symmetric cases (e.g. std-std), only.
+        //
+        // Each outer row is built independently, then the per-row vectors are
+        // concatenated in row order. Rayon's indexed `collect` preserves that
+        // order, so the pair stream is identical to the serial builder the
+        // force kernels were validated against — only the wall time changes.
+        let pairs_std_std: Vec<NonBondedPair> = (0..n_std)
+            .into_par_iter()
+            .map(|i_tgt| {
+                let mut row = Vec::with_capacity(self.neighbors_nb.std_std_csr.row(i_tgt).len());
+                for j in self.neighbors_nb.std_std_csr.row(i_tgt).iter().copied() {
+                    let i_src = j as usize;
+                    if i_src <= i_tgt {
+                        continue; // Ensure stable order
+                    }
+                    if atoms[i_src].bonded_only || atoms[i_tgt].bonded_only {
+                        continue;
+                    }
 
-                        let key = (i_tgt, i_src);
-                        if exclusions.contains(&key) {
-                            return None;
-                        }
-                        let scale_14 = scaled_set.contains(&key);
-                        let alch_interaction = alch_mol_idx.is_some_and(|m_alch| {
-                            let tgt_is_alch = atom_to_mol[i_tgt] == m_alch;
-                            let src_is_alch = atom_to_mol[i_src] == m_alch;
-                            tgt_is_alch ^ src_is_alch
-                        });
+                    let key = (i_tgt, i_src);
+                    if exclusions.contains(&key) {
+                        continue;
+                    }
+                    let scale_14 = scaled_set.contains(&key);
+                    let alch_interaction = alch_mol_idx.is_some_and(|m_alch| {
+                        let tgt_is_alch = atom_to_mol[i_tgt] == m_alch;
+                        let src_is_alch = atom_to_mol[i_src] == m_alch;
+                        tgt_is_alch ^ src_is_alch
+                    });
 
-                        Some(NonBondedPair {
-                            tgt: BodyRef::NonWater(i_tgt),
-                            src: BodyRef::NonWater(i_src),
-                            scale_14,
-                            lj_indices: LjTableIndices::StdStd(key),
-                            calc_lj: true,
-                            calc_coulomb: true,
-                            symmetric: true,
-                            alch_interaction,
-                            water_full: false,
-                        })
-                    })
+                    row.push(NonBondedPair {
+                        tgt: BodyRef::NonWater(i_tgt),
+                        src: BodyRef::NonWater(i_src),
+                        scale_14,
+                        lj_indices: LjTableIndices::StdStd(key),
+                        calc_lj: true,
+                        calc_coulomb: true,
+                        symmetric: true,
+                        alch_interaction,
+                        water_full: false,
+                    });
+                }
+                row
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
 
         // Forces from solvent on non-solvent atoms, and vice-versa
         // Non-alchemical: ONE compact pair per std–water molecule; the dedicated
         // `f_water_std_cpu` kernel computes O-solute LJ + (M,H0,H1)-solute Coulomb
         // in a single call (4× fewer pairs than the old per-site expansion).
         // Alchemical: fall back to the per-site expansion (soft-core needs it).
-        let mut pairs_std_water: Vec<_> = if alch_mol_idx.is_none() {
+        let pairs_std_water: Vec<CompactNonBondedPair> = if alch_mol_idx.is_none() {
             (0..n_std)
-                .flat_map(|i_std| {
-                    self.neighbors_nb
-                        .std_water_csr
-                        .row(i_std)
-                        .iter()
-                        .copied()
-                        .map(|i_water| i_water as usize)
-                        .map(move |i_water| NonBondedPair {
+                .into_par_iter()
+                .map(|i_std| {
+                    let mut row =
+                        Vec::with_capacity(self.neighbors_nb.std_water_csr.row(i_std).len());
+                    for &i_water in self.neighbors_nb.std_water_csr.row(i_std) {
+                        let i_water = i_water as usize;
+                        row.push(CompactNonBondedPair {
                             tgt: BodyRef::NonWater(i_std),
                             src: BodyRef::Water {
                                 mol: i_water,
@@ -191,22 +196,24 @@ impl MdState {
                             symmetric: true,
                             alch_interaction: false,
                             water_full: true,
-                        })
+                        });
+                    }
+                    row
                 })
-                .collect()
+                .collect::<Vec<_>>()
+                .concat()
         } else {
             (0..n_std)
-                .flat_map(|i_std| {
-                    self.neighbors_nb
-                        .std_water_csr
-                        .row(i_std)
-                        .iter()
-                        .copied()
-                        .map(|i_water| i_water as usize)
-                        .flat_map(move |i_water| {
-                            let alch_interaction =
-                                alch_mol_idx.is_some_and(|m_alch| atom_to_mol[i_std] == m_alch);
-                            sites.into_iter().map(move |site| NonBondedPair {
+                .into_par_iter()
+                .map(|i_std| {
+                    let mut row =
+                        Vec::with_capacity(self.neighbors_nb.std_water_csr.row(i_std).len());
+                    for &i_water in self.neighbors_nb.std_water_csr.row(i_std) {
+                        let i_water = i_water as usize;
+                        let alch_interaction =
+                            alch_mol_idx.is_some_and(|m_alch| atom_to_mol[i_std] == m_alch);
+                        for site in sites {
+                            row.push(CompactNonBondedPair {
                                 tgt: BodyRef::NonWater(i_std),
                                 src: BodyRef::Water { mol: i_water, site },
                                 scale_14: false,
@@ -216,93 +223,103 @@ impl MdState {
                                 symmetric: true,
                                 alch_interaction,
                                 water_full: false,
-                            })
-                        })
+                            });
+                        }
+                    }
+                    row
                 })
-                .collect()
+                .collect::<Vec<_>>()
+                .concat()
         };
 
         // ------ Water on solvent ------
         // Non-alchemical: ONE pair per water–water molecule pair;
         // `f_water_water_cpu` computes O-O LJ + all 9 charged-site Coulomb in a
         // single call (~10× fewer pairs than the old per-site expansion).
-        let mut pairs_water_water = if alch_mol_idx.is_none() {
-            let mut v = Vec::new();
-            for i_0 in 0..n_water_mols {
-                for &i_1_u32 in self.neighbors_nb.water_water_csr.row(i_0) {
-                    let i_1 = i_1_u32 as usize;
-                    if i_1 <= i_0 {
-                        continue;
+        let pairs_water_water: Vec<CompactNonBondedPair> = if alch_mol_idx.is_none() {
+            (0..n_water_mols)
+                .into_par_iter()
+                .map(|i_0| {
+                    let mut row =
+                        Vec::with_capacity(self.neighbors_nb.water_water_csr.row(i_0).len());
+                    for &i_1_u32 in self.neighbors_nb.water_water_csr.row(i_0) {
+                        let i_1 = i_1_u32 as usize;
+                        if i_1 <= i_0 {
+                            continue;
+                        }
+                        row.push(CompactNonBondedPair {
+                            tgt: BodyRef::Water {
+                                mol: i_0,
+                                site: WaterSite::O,
+                            },
+                            src: BodyRef::Water {
+                                mol: i_1,
+                                site: WaterSite::O,
+                            },
+                            scale_14: false,
+                            lj_indices: LjTableIndices::WaterWater,
+                            calc_lj: true,
+                            calc_coulomb: true,
+                            symmetric: true,
+                            alch_interaction: false,
+                            water_full: true,
+                        });
                     }
-                    v.push(NonBondedPair {
-                        tgt: BodyRef::Water {
-                            mol: i_0,
-                            site: WaterSite::O,
-                        },
-                        src: BodyRef::Water {
-                            mol: i_1,
-                            site: WaterSite::O,
-                        },
-                        scale_14: false,
-                        lj_indices: LjTableIndices::WaterWater,
-                        calc_lj: true,
-                        calc_coulomb: true,
-                        symmetric: true,
-                        alch_interaction: false,
-                        water_full: true,
-                    });
-                }
-            }
-            v
+                    row
+                })
+                .collect::<Vec<_>>()
+                .concat()
         } else {
-            let mut v = Vec::new();
-            for i_0 in 0..n_water_mols {
-                for &i_1_u32 in self.neighbors_nb.water_water_csr.row(i_0) {
-                    let i_1 = i_1_u32 as usize;
-                    if i_1 <= i_0 {
-                        continue;
-                    }
-                    for &site_0 in &sites {
-                        for &site_1 in &sites {
-                            let calc_lj = site_0 == WaterSite::O && site_1 == WaterSite::O;
-                            let calc_coulomb = site_0 != WaterSite::O && site_1 != WaterSite::O;
+            (0..n_water_mols)
+                .into_par_iter()
+                .map(|i_0| {
+                    let mut row =
+                        Vec::with_capacity(self.neighbors_nb.water_water_csr.row(i_0).len());
+                    for &i_1_u32 in self.neighbors_nb.water_water_csr.row(i_0) {
+                        let i_1 = i_1_u32 as usize;
+                        if i_1 <= i_0 {
+                            continue;
+                        }
+                        for &site_0 in &sites {
+                            for &site_1 in &sites {
+                                let calc_lj = site_0 == WaterSite::O && site_1 == WaterSite::O;
+                                let calc_coulomb =
+                                    site_0 != WaterSite::O && site_1 != WaterSite::O;
 
-                            if !(calc_lj || calc_coulomb) {
-                                continue;
+                                if !(calc_lj || calc_coulomb) {
+                                    continue;
+                                }
+
+                                row.push(CompactNonBondedPair {
+                                    tgt: BodyRef::Water {
+                                        mol: i_0,
+                                        site: site_0,
+                                    },
+                                    src: BodyRef::Water {
+                                        mol: i_1,
+                                        site: site_1,
+                                    },
+                                    scale_14: false,
+                                    lj_indices: LjTableIndices::WaterWater,
+                                    calc_lj,
+                                    calc_coulomb,
+                                    symmetric: true,
+                                    alch_interaction: false,
+                                    water_full: false,
+                                });
                             }
-
-                            v.push(NonBondedPair {
-                                tgt: BodyRef::Water {
-                                    mol: i_0,
-                                    site: site_0,
-                                },
-                                src: BodyRef::Water {
-                                    mol: i_1,
-                                    site: site_1,
-                                },
-                                scale_14: false,
-                                lj_indices: LjTableIndices::WaterWater,
-                                calc_lj,
-                                calc_coulomb,
-                                symmetric: true,
-                                alch_interaction: false,
-                                water_full: false,
-                            });
                         }
                     }
-                }
-            }
-            v
+                    row
+                })
+                .collect::<Vec<_>>()
+                .concat()
         };
 
-        // Note: the per-class builders are kept (not one direct push into
-        // `pairs`) because each class has distinct exclusions/alchemical
-        // expansion and feeds the exact `len_added` reserve; direct-append
-        // would re-implement the retain-gated prune below for each class.
-        // Combine pairs into a single set; we compute in one parallel pass.
-        let len_added = pairs_std_water.len() + pairs_water_water.len();
-
-        let mut pairs = pairs_std_std;
+        // Each class is a separate ordered vector; the three are walked as one
+        // chain below. Concatenating them into a single `pairs` Vec first cost
+        // an extra full-size memcpy on every rebuild for no downstream gain.
+        let mut pairs_std_std = pairs_std_std;
         // Conservative cluster-level pruning. The neighbour rebuild threshold
         // guarantees each atom moves by less than skin/2 before the next
         // rebuild, so expanded cluster boxes remain valid throughout the
@@ -334,7 +351,7 @@ impl MdState {
                 || p.y + expansion >= hi.y - cutoff
                 || p.z + expansion >= hi.z - cutoff;
         }
-        pairs.retain(|pair| {
+        pairs_std_std.retain(|pair| {
             let (BodyRef::NonWater(i), BodyRef::NonWater(j)) = (pair.tgt, pair.src) else {
                 return true;
             };
@@ -352,7 +369,6 @@ impl MdState {
         });
 
         let n_std_water_pairs = pairs_std_water.len();
-        pairs.reserve(len_added);
         // Compile-time architecture gate, with an A/B opt-in so the SoA water
         // data layer can be measured on an architecture whose default is off
         // (see `WATER_SIMD_ACTIVE`), and an env kill-switch for validation.
@@ -401,16 +417,20 @@ impl MdState {
             }
         }
 
-        pairs.append(&mut pairs_std_water);
-        pairs.append(&mut pairs_water_water);
-
-        self.cpu_pairs = pairs.iter().map(CompactNonBondedPair::from).collect();
+        // The three classes are walked where they belong instead of being
+        // concatenated: the classification below visits the same pairs in the
+        // same order (std-std, then std-water, then water-water) as the old
+        // single Vec, but each loop now scans only its own class.
+        self.cpu_pairs = pairs_std_std
+            .par_iter()
+            .map(CompactNonBondedPair::from)
+            .chain(pairs_std_water.par_iter().cloned())
+            .chain(pairs_water_water.par_iter().cloned())
+            .collect();
         self.water_water_candidate_count = water_water_candidate_count;
         self.water_water_scalar_tail_count = 0;
         self.simd_pairs.clear();
         self.scalar_pairs.clear();
-        let mut candidates = Vec::new();
-        let mut eligible_scalar = Vec::new();
         // Keep only the scalar tail of SIMD-eligible pairs.  Cloning every
         // eligible pair here wastes rebuild-time allocations; full SIMD
         // batches are represented by NumericSimdPair alone.
@@ -432,61 +452,58 @@ impl MdState {
         } else {
             0
         };
-        let mut water_water_seen = 0usize;
-        for pair in &pairs {
-            let simd_eligible = matches!(
-                (pair.tgt, pair.src),
-                (BodyRef::NonWater(_), BodyRef::NonWater(_))
-            ) && !pair.scale_14
-                && !pair.alch_interaction
-                && pair.calc_lj
-                && pair.calc_coulomb
-                && !pair.water_full;
-            if simd_eligible {
+        // Classification is a pure per-pair decision, so it runs as three
+        // ordered parallel filters instead of three serial scans over the
+        // ~10^6-pair stream. Rayon preserves element order, so the scalar
+        // stream and the candidate stream stay byte-identical to the serial
+        // walk they replace.
+        let mut candidates: Vec<NumericSimdPair> = pairs_std_std
+            .par_iter()
+            .filter(|p| {
+                !p.scale_14 && !p.alch_interaction && p.calc_lj && p.calc_coulomb && !p.water_full
+            })
+            .map(|pair| {
                 let (BodyRef::NonWater(tgt), BodyRef::NonWater(src)) = (pair.tgt, pair.src) else {
                     unreachable!("eligible SIMD pair must be standard atoms")
                 };
                 let (sigma, epsilon, c4) = self.lj_tables.lookup(&pair.lj_indices);
-                candidates.push(NumericSimdPair {
+                NumericSimdPair {
                     tgt: tgt as u32,
                     src: src as u32,
                     sigma,
                     epsilon,
                     c4,
                     charge_product: self.atoms[tgt].partial_charge * self.atoms[src].partial_charge,
-                });
-            } else {
-                // Pairs covered by complete water SIMD batches must leave the
-                // scalar stream exactly when a dispatch consumes those
-                // batches (`water_simd_enabled` is gated on
-                // `WATER_SIMD_ACTIVE`); the batch tail stays scalar.
-                if pair.water_full
-                    && matches!(
-                        (pair.tgt, pair.src),
-                        (BodyRef::NonWater(_), BodyRef::Water { .. })
-                    )
-                    && alch_mol_idx.is_none()
-                    && ws_simd_on
-                {
-                    continue;
                 }
-                if pair.water_full
-                    && matches!(
-                        (pair.tgt, pair.src),
-                        (BodyRef::Water { .. }, BodyRef::Water { .. })
-                    )
-                {
-                    // Same creation order as the candidate list: the first
-                    // `water_water_simd_full` compact pairs are batch-covered.
-                    if water_water_seen < water_water_simd_full {
-                        water_water_seen += 1;
-                        continue;
-                    }
-                    water_water_seen += 1;
-                }
-                self.scalar_pairs.push(CompactNonBondedPair::from(pair));
-            }
-        }
+            })
+            .collect();
+        let scalar_std: Vec<CompactNonBondedPair> = pairs_std_std
+            .par_iter()
+            .filter(|p| {
+                p.scale_14 || p.alch_interaction || !p.calc_lj || !p.calc_coulomb || p.water_full
+            })
+            .map(CompactNonBondedPair::from)
+            .collect();
+        self.scalar_pairs.extend(scalar_std);
+        // Pairs covered by complete water SIMD batches must leave the scalar
+        // stream exactly when a dispatch consumes those batches
+        // (`water_simd_enabled` is gated on `WATER_SIMD_ACTIVE`); the batch
+        // tail stays scalar.
+        let scalar_sw: Vec<CompactNonBondedPair> = pairs_std_water
+            .par_iter()
+            .filter(|p| !(p.water_full && alch_mol_idx.is_none() && ws_simd_on))
+            .cloned()
+            .collect();
+        self.scalar_pairs.extend(scalar_sw);
+        // Same creation order as the candidate list: the first
+        // `water_water_simd_full` pairs are batch-covered.
+        let scalar_ww: Vec<CompactNonBondedPair> = pairs_water_water
+            .par_iter()
+            .enumerate()
+            .filter(|(idx, p)| !(p.water_full && *idx < water_water_simd_full))
+            .map(|(_, p)| p.clone())
+            .collect();
+        self.scalar_pairs.extend(scalar_ww);
         {
             // Same streaming for water-solute batches; the ring tail (<=7)
             // re-enters the scalar stream below, exactly as before.
@@ -494,7 +511,7 @@ impl MdState {
                 self.water_simd_pairs.reserve(n_std_water_pairs / 8);
             }
             let mut pending: Vec<(u32, u32, f32, f32, f32)> = Vec::with_capacity(8);
-            for pair in pairs.iter() {
+            for pair in &pairs_std_water {
                 if !ws_simd_on || !pair.water_full || alch_mol_idx.is_some() {
                     continue;
                 }
@@ -541,37 +558,31 @@ impl MdState {
         // clusters stay together, improving cache locality and making the
         // stream compatible with cluster-level pruning.
         candidates
-            .sort_unstable_by_key(|p| (p.tgt as usize / 16, p.src as usize / 16, p.tgt, p.src));
+            .par_sort_unstable_by_key(|p| (p.tgt as usize / 16, p.src as usize / 16, p.tgt, p.src));
         let cluster_pairs: Vec<(u32, u32)> = candidates.iter().map(|p| (p.tgt, p.src)).collect();
         self.neighbors_nb.std_cluster_stream =
             crate::forcefield::neighbors::ClusterPairStream::from_pairs(&cluster_pairs, 16)
                 .expect("fixed non-zero cluster size");
         let full_len = candidates.len() / 8 * 8;
         self.simd_pairs.extend_from_slice(&candidates[..full_len]);
-        // Revisit only the short tail, preserving the exact scalar semantics.
-        // The tail follows the same sorted order as the SIMD stream.
-        for pair in &pairs {
-            let eligible = matches!(
-                (pair.tgt, pair.src),
-                (BodyRef::NonWater(_), BodyRef::NonWater(_))
-            ) && !pair.scale_14
-                && !pair.alch_interaction
-                && pair.calc_lj
-                && pair.calc_coulomb
-                && !pair.water_full;
-            if eligible {
-                eligible_scalar.push(CompactNonBondedPair::from(pair));
-            }
-        }
-        eligible_scalar.sort_unstable_by_key(|p| match (p.tgt, p.src) {
-            (BodyRef::NonWater(t), BodyRef::NonWater(s)) => (t / 16, s / 16, t, s),
-            _ => (usize::MAX, usize::MAX, usize::MAX, usize::MAX),
-        });
+        // The scalar tail is exactly the sorted candidate stream past the last
+        // full 8-lane batch: same predicate selects the same pairs in the same
+        // order, so re-collecting and re-sorting the whole eligible set just to
+        // keep its last <=7 entries was pure rebuild-time waste.
         simd_tail.extend(
-            eligible_scalar
-                .into_iter()
-                .skip(full_len)
-                .take(candidates.len() - full_len),
+            candidates[full_len..]
+                .iter()
+                .map(|p| CompactNonBondedPair {
+                    tgt: BodyRef::NonWater(p.tgt as usize),
+                    src: BodyRef::NonWater(p.src as usize),
+                    scale_14: false,
+                    lj_indices: LjTableIndices::StdStd((p.tgt as usize, p.src as usize)),
+                    calc_lj: true,
+                    calc_coulomb: true,
+                    symmetric: true,
+                    alch_interaction: false,
+                    water_full: false,
+                }),
         );
         self.scalar_pairs.extend(simd_tail);
         self.simd_pair_count = self.simd_pairs.len();
