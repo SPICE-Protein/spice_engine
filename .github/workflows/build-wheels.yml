@@ -35,6 +35,10 @@ jobs:
   x86-libtests:
     name: x86 numeric lib tests
     runs-on: ubuntu-latest
+    env:
+      # Same ISA as the shipped wheel (see the build job): the tests must
+      # execute the exact codegen the factory installs.
+      RUSTFLAGS: -C target-cpu=x86-64-v3
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -86,6 +90,15 @@ jobs:
 
       - name: Build wheel
         uses: PyO3/maturin-action@v1
+        env:
+          # x86-64-v3 (AVX2+FMA, Haswell 2013+) for the Linux x86_64 wheels.
+          # Without it `wide::f32x8` compiles its 8-lane kernels to two 4-lane
+          # SSE2 ops; Kaggle same-machine A/B measured 8-11% end-to-end.
+          # Runtime requirement: the wheel needs an AVX2 CPU (every current
+          # HPC node and cloud instance qualifies). Build locally without this
+          # variable for a pre-Haswell box. Windows stays baseline-ISA — it is
+          # not a factory target.
+          RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-C target-cpu=x86-64-v3' || '' }}
         with:
           target: ${{ matrix.target }}
           # ⚠️ 必须显式 --interpreter：manylinux 容器默认 python3 是 cp39，
