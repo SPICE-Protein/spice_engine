@@ -101,10 +101,6 @@ jobs:
           RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-C target-cpu=x86-64-v3' || '' }}
         with:
           target: ${{ matrix.target }}
-          # Linux wheels build inside the manylinux container, where a step-level
-          # `env:` does not necessarily cross the Docker boundary; pass the flag
-          # through Docker itself. Empty on Windows.
-          docker-options: ${{ matrix.os == 'ubuntu-latest' && '-e RUSTFLAGS=-C target-cpu=x86-64-v3' || '' }}
           # ⚠️ 必须显式 --interpreter：manylinux 容器默认 python3 是 cp39，
           # 不钉 interpreter 会打出 cp39 wheel（pip 拒绝装到 3.12/3.11）。
           args: --release --interpreter ${{ matrix.interpreter }} --out dist
