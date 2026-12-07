@@ -4,7 +4,7 @@
 >
 > Protein adaptive evolution was the application that drove development; the engine itself is general-purpose and stands on its own — integrator, force-field plumbing, environment physics, browser port. **It is not a structure predictor**: no ML runs inside this crate.
 
-The engine core (v1.3.9) lives in `src/engine/` (the migrated `md_core` dynamics engine — this is the hot path), with a newer SE-owned force-field tree in `src/forcefield/`. It takes atoms in, builds a fully solvated, charge- and protonation-consistent system, integrates it, and streams structure / energy / health signals out.
+The engine core lives in `src/engine/` (the migrated `md_core` dynamics engine — this is the hot path), with a newer SE-owned force-field tree in `src/forcefield/`. It takes atoms in, builds a fully solvated, charge- and protonation-consistent system, integrates it, and streams structure / energy / health signals out.
 
 ## Core concepts
 
@@ -93,6 +93,10 @@ make web-serve   # serve web/ → http://localhost:8080 (api.mjs + loader.mjs + 
 make web-apitest # Web API end-to-end incl. all FFI-parity probes
 ```
 
+### Prebuilt wheels
+
+CI builds wheels on every push to `main` (build artifacts) and attaches them to the GitHub Release for each `v*` tag: Linux x86_64 for Python 3.10 / 3.11 / 3.12 / 3.13, Windows x86_64 for 3.12. The Linux wheels target x86-64-v3 (AVX2 + FMA, Haswell 2013 and newer), so the eight-lane kernels compile to real 256-bit ops instead of pairs of SSE2 instructions; build locally without the `RUSTFLAGS` override for an older host. The same ISA builds and executes the x86 numeric lib tests in CI, so the shipped codegen is the one under test.
+
 ### Python usage
 
 ```python
@@ -168,7 +172,7 @@ let pts = scan_stability(&dev, &param_set, &structure, &grid, &opts, &stab)?;
 
 On the Python side you can also drive each point with `Engine.build` + `step` + `metrics` (for SAC); the Rust `domain.rs` grid scan serves as ground truth / batch data generation.
 
-## Current status (v1.3.9)
+## Current status (v1.3.15)
 
 | phase | content | status |
 |---|---|---|
@@ -182,5 +186,10 @@ On the Python side you can also drive each point with `Engine.build` + `step` + 
 | v1.3.8 | **pressure closure** (PME molecular exclusions, k-space virial sign, SETTLE constraint virial billed, water-water energy fully booked) · dual-bath thermostat with exact OU per step · trend fail-fast for RL | ✅ |
 | v1.3.9 | **WebAssembly browser port** (`web` feature, hand-rolled extern-"C" ABI, dependency-graph surgery — native output bit-identical) | ✅ |
 | v1.3.10 | **Web API + Python-FFI parity on wasm** — `web/api.mjs` facade; ESP/field/SASA/metrics/restraints/trend/equilibrate & the rest of the analysis + control surface in the browser tab | ✅ |
+| v1.3.11 | **x86 SIMD correctness** — the SoA coordinate cache is refreshed at every force evaluation (pair lists are skin-tolerant, pair evaluations are not); kernels use IEEE division instead of `wide::recip()` so physics never branches on the ISA | ✅ |
+| v1.3.12 | `coords_all` (n×3) FFI export for cross-session checkpoint restore · wheels for Python 3.13 (Kaggle) and 3.10 (HPC container) | ✅ |
+| v1.3.13 | chain residues wired by positional index (fixes the empty-chain panic on entries whose auth numbering starts away from 1) | ✅ |
+| v1.3.14 | terminal Asp/Glu/Cys/Lys keep the standard FF variant at low pH (the terminal charge libraries have no ASH/GLH units) | ✅ |
+| v1.3.15 | **parallel neighbor-pair rebuild** — per-row rayon construction, compact records for the water classes, parallel classification; 79.2 → 31.0 ms per rebuild locally, Kaggle 4-thread neighbor cost 87.9 → 47.7 ms/step on 2LYZ · Linux x86_64 wheels built for x86-64-v3 (AVX2+FMA, 8–11% end-to-end) | ✅ |
 
 **Known limitations**: builder starts are density-calibrated, not perfect — the 2LYZ reference build sits at a roughly constant +12 kbar offset (a flat build-time signature, not a drift; the calibration pass is open work), and very long runs from crystal geometries still want an equilibration ramp before production. Results produced before v1.3.8 predate the fixed force/virial bookkeeping and need revalidation. The wasm tab build is single-threaded and budgeted for small systems (~10–17 ns/day at 1.5 k sites); SharedArrayBuffer threading and WebGPU are explicit non-goals.
