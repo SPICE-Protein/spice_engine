@@ -553,9 +553,7 @@ pub fn prepare_peptide(
     ph: f32,
     custom_protonation: Option<&HashMap<usize, AminoAcidProtenationVariant>>,
 ) -> Result<Vec<Dihedral>, ParamError> {
-    let mut dihedrals = Vec::new();
-
-    dihedrals =
+    let dihedrals =
         populate_hydrogens_dihedrals(atoms, residues, chains, ff_map, ph, custom_protonation, 0.0)?;
 
     let disulfide_sg_sns = crate::engine::md_core::add_hydrogens::find_disulfide_sgs(atoms, 0.0);
@@ -784,8 +782,6 @@ pub fn prepare_peptide_mmcif(
     // `find_disulfide_sgs`.
     reducing_fraction: f32,
 ) -> Result<(Vec<BondGeneric>, Vec<Dihedral>), ParamError> {
-    let mut dihedrals = Vec::new();
-
     // Collapse alternate conformations (altloc A/B duplicates) before any
     // hydrogen addition, FF typing, or bond inference. This is the single choke
     // point for BOTH the mmCIF path (`Structure.from_mmcif`) and the in-memory
@@ -848,7 +844,7 @@ pub fn prepare_peptide_mmcif(
         );
     }
 
-    dihedrals = populate_hydrogens_dihedrals(
+    let dihedrals = populate_hydrogens_dihedrals(
         &mut mol.atoms,
         &mut mol.residues,
         &mut mol.chains,

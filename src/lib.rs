@@ -1,3 +1,5 @@
+#![allow(confusable_idents)]
+
 //! SPICE engine — Rust MD core built on the `dynamics` crate.
 //!
 //! Provides environment-parameterized MD: build a system from an mmCIF structure,
@@ -6,7 +8,11 @@
 
 pub mod actions;
 pub mod builder;
+pub mod checkpoint;
+pub mod command;
 pub mod domain;
+#[cfg(feature = "dock")]
+pub mod dock;
 pub mod engine;
 pub mod env;
 pub mod equilibrate;
@@ -31,8 +37,16 @@ pub mod web;
 
 pub use actions::{ActionMask, EnvDelta, ForceAction};
 pub use builder::{BuildOptions, build_mutant_by_solvent_reuse, build_system};
+#[cfg(not(target_arch = "wasm32"))]
+pub use checkpoint::{load_checkpoint, save_checkpoint};
+pub use checkpoint::{load_from_bytes, save_to_bytes};
+pub use command::{
+    CommandReport, CommandSession, EngineCommand, complete_command, parse_command,
+    parse_metric_name, parse_secs,
+};
 pub use domain::{EnvGrid, StabilityConfig, StabilityPoint, is_stable, scan_stability};
-pub use engine::{SpiceEngine, StepResult};
+pub use engine::md_core::snapshot::SnapshotHandlers;
+pub use engine::{SpiceEngine, StepResult, TrajectoryConfig, TrajectoryFormat};
 pub use env::EnvParams;
 pub use equilibrate::{EquilConfig, equilibrate};
 pub use forcefield::{
@@ -45,7 +59,7 @@ pub use forcefield::{
 };
 #[cfg(target_arch = "x86_64")]
 pub use forcefield::{PairBatch16, PairResult16};
-pub use metrics::{Metrics, MetricsConfig, MetricsResult};
+pub use metrics::{Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions, MetricsResult, read_metrics};
 pub use mutate::{Mutation, apply_mutations, validate_sequence};
 pub use pocket::{
     AdvancedPocketFeatures, GridStatus, NativePocket, PocketDelta, analyze_pocket_trajectory,

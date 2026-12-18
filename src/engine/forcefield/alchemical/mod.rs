@@ -42,6 +42,21 @@
 //! still active.
 //!
 //!
+pub mod boresch;
+pub mod estimators;
+pub mod workflow;
+
+pub use boresch::{BoreschAnchors, BoreschRestraint, V0_ANGSTROM3};
+pub use estimators::{
+    BarEstimate, FepEstimate, KB_KCAL_MOL_K, MbarEstimate, collect_window_with_autocorr,
+    detect_equilibration, free_energy_bar, free_energy_fep_backward, free_energy_fep_forward,
+    free_energy_mbar, free_energy_mbar_kcal, statistical_inefficiency, subsample_indices,
+};
+pub use workflow::{
+    AbfeResult, AlchemicalLegConfig, AlchemicalLegResult, combine_abfe_cycle, run_decoupling_leg,
+    run_restraint_leg,
+};
+
 use std::{
     error::Error,
     fmt::{self, Display, Formatter},
@@ -117,6 +132,16 @@ pub struct StateAlchemical {
     /// This includes soft-core short-range LJ contributions and linearly scaled
     /// Coulomb/SPME cross contributions for the configured alchemical molecule.
     pub dh_dl: f64,
+    /// Unscaled SPME reciprocal-space cross-interaction energy for the alchemical molecule.
+    pub recip_cross_energy: f64,
+    /// Optional 6-DOF Boresch orientational/positional restraint for ABFE complex legs.
+    pub boresch: Option<boresch::BoreschRestraint>,
+    /// Restraint coupling parameter λ_restr in [0, 1] (`0` = off, `1` = full harmonic restraint).
+    pub restraint_lambda: f64,
+    /// Unscaled instantaneous Boresch restraint energy V_restr(x), in kcal/mol.
+    pub boresch_energy: f64,
+    /// Instantaneous derivative ∂H/∂λ_restr = V_restr(x), in kcal/mol.
+    pub dh_dl_restraint: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,5 +413,112 @@ impl MdState {
             .unwrap_or(self.atoms.len());
 
         Some((start, end))
+    }
+
+    /// Configure a 6-DOF Boresch restraint for ABFE complex simulations.
+    pub fn configure_boresch_restraint(
+        &mut self,
+        restraint: boresch::BoreschRestraint,
+        restraint_lambda: f64,
+    ) -> Result<(), AlchemicalError> {
+        if !restraint_lambda.is_finite() || !(0.0..=1.0).contains(&restraint_lambda) {
+            return Err(AlchemicalError::InvalidLambda(restraint_lambda));
+        }
+        let n_atoms = self.atoms.len();
+        for idx in restraint.anchors.as_array() {
+            if idx >= n_atoms {
+                return Err(AlchemicalError::InvalidMoleculeIndex {
+                    mol_idx: idx,
+                    mol_count: n_atoms,
+                });
+            }
+        }
+        self.alchemical.boresch = Some(restraint);
+        self.alchemical.restraint_lambda = restraint_lambda;
+        self.alchemical.boresch_energy = 0.0;
+        self.alchemical.dh_dl_restraint = 0.0;
+        Ok(())
+    }
+
+    /// Remove any active Boresch restraint.
+    pub fn clear_boresch_restraint(&mut self) {
+        self.alchemical.boresch = None;
+        self.alchemical.restraint_lambda = 0.0;
+        self.alchemical.boresch_energy = 0.0;
+        self.alchemical.dh_dl_restraint = 0.0;
+    }
+
+    /// Evaluate and apply Boresch 6-DOF harmonic restraint forces and energy when active.
+    pub(crate) fn apply_boresch_restraint(&mut self) {
+        let Some(restraint) = self.alchemical.boresch else {
+            return;
+        };
+        let pos: Vec<lin_alg::f32::Vec3> = self.atoms.iter().map(|a| a.posit).collect();
+        let (e_unscaled, forces) = restraint.energy_and_forces(&pos, &self.cell);
+        let rlam = self.alchemical.restraint_lambda.clamp(0.0, 1.0) as f32;
+        for (idx, f) in forces {
+            self.atoms[idx].force += f * rlam;
+        }
+        let e_scaled = (rlam as f64) * e_unscaled;
+        self.potential_energy += e_scaled;
+        self.potential_energy_bonded += e_scaled;
+        self.alchemical.boresch_energy = e_unscaled;
+        self.alchemical.dh_dl_restraint = e_unscaled;
+    }
+
+    /// Evaluate exact λ-dependent alchemical cross-energy + Boresch restraint energy at each
+    /// target `(lambda, restraint_lambda)` state on the current configuration (for FEP/BAR/MBAR).
+    /// Non-alchemical bonded and solvent terms cancel identically in `U_j(x) - U_i(x)`.
+    pub fn evaluate_alchemical_energies(
+        &self,
+        lambdas: &[f64],
+        restr_lambdas: Option<&[f64]>,
+    ) -> Vec<f64> {
+        use crate::engine::md_core::non_bonded::f_nonbonded_cpu;
+
+        let mut out = Vec::with_capacity(lambdas.len());
+        let mut dummy_virial = 0.0f64;
+
+        for (k, &lam) in lambdas.iter().enumerate() {
+            let lam_clamped = lam.clamp(0.0, 1.0);
+            let mut e_sr = 0.0f64;
+
+            if self.alchemical.mol_idx.is_some() {
+                for p in &self.scalar_pairs {
+                    if !p.alch_interaction {
+                        continue;
+                    }
+                    let a_t = p.tgt.get(&self.atoms, &self.water);
+                    let a_s = p.src.get(&self.atoms, &self.water);
+                    let (_f, ee, _dd) = f_nonbonded_cpu(
+                        &mut dummy_virial,
+                        a_t,
+                        a_s,
+                        &self.cell,
+                        p.scale_14,
+                        &p.lj_indices,
+                        &self.lj_tables,
+                        p.calc_lj,
+                        p.calc_coulomb,
+                        &self.cfg.overrides,
+                        self.cfg.spme_alpha,
+                        self.cfg.coulomb_cutoff,
+                        self.cfg.lj_cutoff,
+                        Some(lam_clamped as f32),
+                    );
+                    e_sr += ee as f64;
+                }
+            }
+
+            let sched = staged_decoupling_schedule(lam_clamped);
+            let e_recip = (sched.coulomb_scale as f64) * self.alchemical.recip_cross_energy;
+            let rlam = restr_lambdas
+                .and_then(|v| v.get(k).copied())
+                .unwrap_or(self.alchemical.restraint_lambda);
+            let e_restr = rlam.clamp(0.0, 1.0) * self.alchemical.boresch_energy;
+
+            out.push(e_sr + e_recip + e_restr);
+        }
+        out
     }
 }

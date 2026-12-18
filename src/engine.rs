@@ -773,6 +773,365 @@ impl SpiceEngine {
             exclude,
         )
     }
+
+    /// Pull-based open metrics reader: computes only the requested [`Metric`]
+    /// entities with no Engine-side parameter restrictions.
+    pub fn read_metrics(
+        &self,
+        metrics: &[crate::metrics::Metric],
+        opts: Option<&crate::metrics::MetricsOptions>,
+    ) -> crate::metrics::MetricsData {
+        crate::metrics::read_metrics(self, metrics, opts)
+    }
+
+    // ------------------------------------------------------------------
+    // Optional Trajectory Recording & Export API (disabled by default)
+    // ------------------------------------------------------------------
+
+    /// Enable optional trajectory recording according to `cfg`.
+    /// By default (`build_system` / `build_mutant_by_solvent_reuse`),
+    /// trajectory recording is completely disabled (`SnapshotHandlers::none()`).
+    pub fn enable_trajectory(&mut self, cfg: TrajectoryConfig) {
+        let handlers = &mut self.state.cfg.snapshot_handlers;
+        handlers.memory = cfg.memory_every;
+        handlers.dcd = cfg.dcd_every;
+        handlers.gromacs.nstxout = cfg.trr_every.map(|v| v as u32);
+        handlers.gromacs.nstxout_compressed = cfg.xtc_every.map(|v| v as u32);
+        handlers.gromacs.nstvout = cfg.velocities_every.map(|v| v as u32);
+        handlers.gromacs.nstfout = cfg.forces_every.map(|v| v as u32);
+        handlers.gromacs.nstenergy = cfg.energy_every.map(|v| v as u32);
+
+        self.state.traj_out_dir = cfg.out_dir;
+        self.state.traj_file_prefix = cfg.file_prefix;
+        self.state.traj_flush_interval = cfg.flush_interval;
+        self.state.traj_include_water = Some(cfg.include_water);
+    }
+
+    /// Disable all automatic trajectory recording (both in-memory and on-disk).
+    /// Existing recorded snapshots remain in memory until `clear_snapshots()` is called.
+    pub fn disable_trajectory(&mut self) {
+        self.state.cfg.snapshot_handlers =
+            crate::engine::md_core::snapshot::SnapshotHandlers::none();
+    }
+
+    /// Whether any automatic trajectory recording (in-memory or on-disk) is enabled.
+    pub fn is_trajectory_enabled(&self) -> bool {
+        let h = &self.state.cfg.snapshot_handlers;
+        h.memory.is_some()
+            || h.dcd.is_some()
+            || h.gromacs.nstxout.is_some()
+            || h.gromacs.nstxout_compressed.is_some()
+            || h.gromacs.nstvout.is_some()
+            || h.gromacs.nstfout.is_some()
+            || h.gromacs.nstenergy.is_some()
+    }
+
+    /// Number of snapshots currently stored in memory (`state.snapshots`).
+    pub fn snapshot_count(&self) -> usize {
+        self.state.snapshots.len()
+    }
+
+    /// Clear all in-memory snapshots and any unflushed on-disk trajectory queues.
+    pub fn clear_snapshots(&mut self) {
+        self.state.snapshots.clear();
+        self.state.clear_snapshot_queues();
+    }
+
+    /// Manually capture the current state as an in-memory `Snapshot` (useful when
+    /// automatic recording is disabled and the caller wants explicit checkpoints).
+    pub fn record_snapshot(
+        &mut self,
+        include_velocities: bool,
+        include_forces: bool,
+        include_energy: bool,
+    ) {
+        let mut ss = crate::engine::md_core::snapshot::Snapshot::new(&self.state);
+        if include_energy {
+            let temp = self.state.measure_temperature() as f32;
+            let pressure = self.state.last_pressure_bar as f32;
+            ss.update_with_energy(&self.state, pressure, temp);
+        } else if include_velocities {
+            ss.update_with_velocities(&self.state);
+        }
+        if include_forces {
+            ss.force = Some(self.state.atoms.iter().map(|a| a.force).collect());
+        }
+        self.state.snapshots.push(ss);
+    }
+
+    /// Flush any pending on-disk trajectory queues (DCD/TRR/XTC) to disk immediately.
+    pub fn flush_trajectory(&mut self) {
+        self.state.flush_snapshot_queues();
+    }
+
+    /// Save all in-memory snapshots (`state.snapshots`) to `path` in the requested
+    /// [`TrajectoryFormat`]. Returns the number of frames written.
+    pub fn save_trajectory(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        format: TrajectoryFormat,
+        include_water: bool,
+    ) -> std::io::Result<usize> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let snaps = &self.state.snapshots;
+        if snaps.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "no snapshots in memory to save (enable trajectory recording or call record_snapshot first)",
+            ));
+        }
+        write_snapshots_to_path(self, snaps, path, format, include_water)?;
+        Ok(snaps.len())
+    }
+
+    /// Save the current instantaneous state as a single-frame trajectory/structure
+    /// file at `path` in the requested [`TrajectoryFormat`].
+    pub fn save_frame(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        format: TrajectoryFormat,
+        include_water: bool,
+    ) -> std::io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut ss = crate::engine::md_core::snapshot::Snapshot::new(&self.state);
+        ss.update_with_velocities(&self.state);
+        ss.force = Some(self.state.atoms.iter().map(|a| a.force).collect());
+        write_snapshots_to_path(self, &[ss], path, format, include_water)
+    }
+}
+
+/// Supported trajectory / frame export formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrajectoryFormat {
+    Dcd,
+    Xtc,
+    Trr,
+    Pdb,
+}
+
+/// Optional trajectory recording configuration. All intervals default to `None`
+/// (disabled).
+#[derive(Debug, Clone)]
+pub struct TrajectoryConfig {
+    /// Record full in-memory `Snapshot`s every N steps (`None` = disabled).
+    pub memory_every: Option<usize>,
+    /// Queue DCD frames every N steps (`None` = disabled).
+    pub dcd_every: Option<usize>,
+    /// Queue TRR position frames every N steps (`None` = disabled).
+    pub trr_every: Option<usize>,
+    /// Queue XTC compressed frames every N steps (`None` = disabled).
+    pub xtc_every: Option<usize>,
+    /// Include velocities in TRR every N steps (`None` = disabled).
+    pub velocities_every: Option<usize>,
+    /// Include forces in TRR every N steps (`None` = disabled).
+    pub forces_every: Option<usize>,
+    /// Include energy in TRR every N steps (`None` = disabled).
+    pub energy_every: Option<usize>,
+    /// Output directory for on-disk streaming (`None` = `./md_out`).
+    pub out_dir: Option<std::path::PathBuf>,
+    /// Filename stem for on-disk streaming (`None` = auto `traj_<run_index>`).
+    pub file_prefix: Option<String>,
+    /// Flush on-disk queues every N steps (`None` = 2000).
+    pub flush_interval: Option<usize>,
+    /// Whether to include water molecules in exported trajectories (default `true`).
+    pub include_water: bool,
+}
+
+impl Default for TrajectoryConfig {
+    fn default() -> Self {
+        Self {
+            memory_every: None,
+            dcd_every: None,
+            trr_every: None,
+            xtc_every: None,
+            velocities_every: None,
+            forces_every: None,
+            energy_every: None,
+            out_dir: None,
+            file_prefix: None,
+            flush_interval: None,
+            include_water: true,
+        }
+    }
+}
+
+fn write_snapshots_to_path(
+    engine: &SpiceEngine,
+    snaps: &[crate::engine::md_core::snapshot::Snapshot],
+    path: &std::path::Path,
+    format: TrajectoryFormat,
+    include_water: bool,
+) -> std::io::Result<()> {
+    use crate::engine::md_core::snapshot::ss_to_gromacs_frames_opts;
+    use bio_files::{dcd::DcdTrajectory, gromacs::trr::write_trr, xtc::write_xtc};
+
+    match format {
+        TrajectoryFormat::Dcd => {
+            let frames = snaps
+                .iter()
+                .map(|ss| ss.to_dcd(&engine.state.cell, include_water))
+                .collect();
+            DcdTrajectory { frames }.save(path)
+        }
+        TrajectoryFormat::Xtc => {
+            let frames: Vec<_> = snaps
+                .iter()
+                .map(|ss| ss.to_dcd(&engine.state.cell, include_water))
+                .collect();
+            write_xtc(path, &frames)
+        }
+        TrajectoryFormat::Trr => {
+            let frames = ss_to_gromacs_frames_opts(snaps, include_water);
+            write_trr(path, &frames)
+        }
+        TrajectoryFormat::Pdb => write_pdb_trajectory(engine, snaps, path, include_water),
+    }
+}
+
+fn one_to_three_letter(c: char) -> &'static str {
+    match c.to_ascii_uppercase() {
+        'A' => "ALA",
+        'R' => "ARG",
+        'N' => "ASN",
+        'D' => "ASP",
+        'C' => "CYS",
+        'Q' => "GLN",
+        'E' => "GLU",
+        'G' => "GLY",
+        'H' => "HIS",
+        'I' => "ILE",
+        'L' => "LEU",
+        'K' => "LYS",
+        'M' => "MET",
+        'F' => "PHE",
+        'P' => "PRO",
+        'S' => "SER",
+        'T' => "THR",
+        'W' => "TRP",
+        'Y' => "TYR",
+        'V' => "VAL",
+        'U' => "SEC",
+        _ => "UNK",
+    }
+}
+
+fn write_pdb_trajectory(
+    engine: &SpiceEngine,
+    snaps: &[crate::engine::md_core::snapshot::Snapshot],
+    path: &std::path::Path,
+    include_water: bool,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let n_atoms = engine.state.atoms.len();
+    let mut atom_meta: Vec<(&'static str, &str, char, i32, String)> =
+        Vec::with_capacity(n_atoms);
+    for a in &engine.state.atoms {
+        atom_meta.push((
+            "HETATM",
+            "ION",
+            ' ',
+            1,
+            a.force_field_type.chars().take(4).collect(),
+        ));
+    }
+    for r in &engine.topology.residues {
+        let res3 = one_to_three_letter(r.one_letter);
+        let chain = r.chain_id.chars().next().unwrap_or('A');
+        for (&idx, name) in r.atom_indices.iter().zip(&r.atom_names) {
+            if idx < n_atoms {
+                atom_meta[idx] = ("ATOM  ", res3, chain, r.seq_id, name.clone());
+            }
+        }
+    }
+
+    let file = std::fs::File::create(path)?;
+    let mut w = std::io::BufWriter::new(file);
+    let multi_model = snaps.len() > 1;
+
+    for (model_idx, snap) in snaps.iter().enumerate() {
+        let cell = snap.cell.as_ref().unwrap_or(&engine.state.cell);
+        let ext = cell.extent;
+        writeln!(
+            w,
+            "CRYST1{:9.3}{:9.3}{:9.3}{:7.2}{:7.2}{:7.2} P 1           1",
+            ext.x, ext.y, ext.z, 90.0f32, 90.0f32, 90.0f32
+        )?;
+        if multi_model {
+            writeln!(w, "MODEL     {:4}", model_idx + 1)?;
+        }
+
+        let mut serial: usize = 1;
+        for (i, pos) in snap.atom_posits.iter().enumerate() {
+            let (rec, res_name, chain, res_seq, atom_name) = if i < atom_meta.len() {
+                &atom_meta[i]
+            } else {
+                &("HETATM", "UNK", ' ', 1, "X".to_string())
+            };
+            let aname = if atom_name.len() >= 4 {
+                format!("{:.4}", atom_name)
+            } else {
+                format!(" {:<3}", atom_name)
+            };
+            let elem = engine
+                .state
+                .atoms
+                .get(i)
+                .map(|a| a.element.to_letter())
+                .unwrap_or_else(|| " ".to_string());
+            writeln!(
+                w,
+                "{rec}{:5} {aname} {:>3} {chain}{:4}    {:8.3}{:8.3}{:8.3}  1.00  0.00          {:>2}",
+                serial % 100_000,
+                res_name,
+                res_seq % 10_000,
+                pos.x,
+                pos.y,
+                pos.z,
+                elem
+            )?;
+            serial += 1;
+        }
+
+        if include_water {
+            for i in 0..snap.water_o_posits.len() {
+                let res_seq = (i + 1) % 10_000;
+                for (aname, elem, p) in [
+                    (" OW ", " O", snap.water_o_posits[i]),
+                    (" HW1", " H", snap.water_h0_posits[i]),
+                    (" HW2", " H", snap.water_h1_posits[i]),
+                ] {
+                    writeln!(
+                        w,
+                        "HETATM{:5} {aname} HOH W{:4}    {:8.3}{:8.3}{:8.3}  1.00  0.00          {elem}",
+                        serial % 100_000,
+                        res_seq,
+                        p.x,
+                        p.y,
+                        p.z
+                    )?;
+                    serial += 1;
+                }
+            }
+        }
+
+        if multi_model {
+            writeln!(w, "ENDMDL")?;
+        }
+    }
+    writeln!(w, "END")?;
+    w.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]

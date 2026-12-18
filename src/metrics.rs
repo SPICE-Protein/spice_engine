@@ -520,3 +520,689 @@ impl Metrics {
         }
     }
 }
+
+// ============================================================================
+// Typed Entity-Based Open Metrics API (unrestricted, pull-based)
+// ============================================================================
+
+/// Strongly typed metric identifiers (entities) for pull-based reading via
+/// [`SpiceEngine::read_metrics`]. Using an enum instead of raw strings provides
+/// compile-time checking and IDE/Python autocomplete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Metric {
+    // --- Core 5 & Stability ---
+    M1,
+    M2,
+    M3,
+    M4,
+    M5,
+    StabilityMargin,
+
+    // --- Energetics ---
+    PotentialEnergyKcal,
+    PotentialEnergyKj,
+    KineticEnergyKcal,
+    TotalEnergyKcal,
+    PotentialEnergyBondedKcal,
+    PotentialEnergyNonbondedKcal,
+    PotentialEnergyBetweenMolsKcal,
+    UHistoryKcal,
+    DhDl,
+
+    // --- Thermodynamics & Simulation Box ---
+    TemperatureK,
+    SoluteTemperatureK,
+    WaterTemperatureK,
+    PressureBar,
+    VirialComponents,
+    BoxExtent,
+    BoxVolume,
+    Density,
+    NetChargeE,
+    EffectiveIonicStrengthM,
+
+    // --- Structural & Conformational ---
+    RadiusOfGyration,
+    RefRadiusOfGyration,
+    SecondaryStructureRefCount,
+    SecondaryStructureKeptCount,
+    SurfaceChargedResidueCount,
+    RmsfCa,
+    PerResidueRmsfCa,
+    TimeAveragedCa,
+    CoordsCa,
+    CoordsAll,
+    VelocitiesAll,
+    ForcesAll,
+    PerResidueMaxForce,
+    WaterCoords,
+    WaterVelocities,
+
+    // --- Surface, H-Bonds & Pockets ---
+    AtomSasa,
+    TotalSasa,
+    HydrogenBonds,
+    HydrogenBondCount,
+    Pockets,
+
+    // --- Step Diagnostics ---
+    StepCount,
+    TimePs,
+    LastClampedCount,
+    LastClampedMag,
+}
+
+/// Unrestricted options controlling how requested [`Metric`] values are computed.
+#[derive(Debug, Clone)]
+pub struct MetricsOptions {
+    pub config: MetricsConfig,
+    /// Stability thresholds for `[m1, m2, m3, m4, m5]` used when computing
+    /// `Metric::StabilityMargin`. No Engine-side clamping is applied.
+    pub stability_thresholds: [f64; 5],
+    /// Probe radius (Å) for `AtomSasa` / `TotalSasa` (unrestricted).
+    pub sasa_probe_radius: f64,
+    /// Fibonacci lattice point count per atom for `AtomSasa` / `TotalSasa`.
+    pub sasa_n_sphere: usize,
+    /// Grid spacing (Å) for `Pockets` (unrestricted).
+    pub pocket_grid_spacing: f32,
+    /// Optional precomputed reference Rg (Å) for `M2` / `RefRadiusOfGyration`.
+    /// When `None`, falls back to current `radius_of_gyration(engine)`.
+    pub reference_rg: Option<f64>,
+    /// Optional precomputed reference backbone H-bonds for `M3` /
+    /// `SecondaryStructureRefCount` / `SecondaryStructureKeptCount`.
+    /// When `None`, falls back to current `backbone_hbonds(engine, config.hbond_n_o)`.
+    pub reference_ss: Option<Vec<(usize, usize)>>,
+}
+
+impl Default for MetricsOptions {
+    fn default() -> Self {
+        Self {
+            config: MetricsConfig::default(),
+            stability_thresholds: [1e5, 0.15, 0.55, 0.05, 1.0],
+            sasa_probe_radius: 1.4,
+            sasa_n_sphere: 100,
+            pocket_grid_spacing: 1.0,
+            reference_rg: None,
+            reference_ss: None,
+        }
+    }
+}
+
+/// Pull-based metrics payload: only fields corresponding to requested
+/// [`Metric`] entities are populated (`Some(...)`); unrequested fields remain `None`.
+#[derive(Debug, Clone, Default)]
+pub struct MetricsData {
+    pub m1: Option<f64>,
+    pub m2: Option<f64>,
+    pub m3: Option<f64>,
+    pub m4: Option<f64>,
+    pub m5: Option<f64>,
+    pub stability_margin: Option<f64>,
+
+    pub potential_energy_kcal: Option<f64>,
+    pub potential_energy_kj: Option<f64>,
+    pub kinetic_energy_kcal: Option<f64>,
+    pub total_energy_kcal: Option<f64>,
+    pub potential_energy_bonded_kcal: Option<f64>,
+    pub potential_energy_nonbonded_kcal: Option<f64>,
+    pub potential_energy_between_mols_kcal: Option<Vec<f64>>,
+    pub u_history_kcal: Option<Vec<f64>>,
+    pub dh_dl: Option<f64>,
+
+    pub temperature_k: Option<f64>,
+    pub solute_temperature_k: Option<f64>,
+    pub water_temperature_k: Option<f64>,
+    pub pressure_bar: Option<f64>,
+    pub virial_components: Option<(f64, f64, f64, f64)>,
+    pub box_extent: Option<[f32; 3]>,
+    pub box_volume: Option<f32>,
+    pub density: Option<f64>,
+    pub net_charge_e: Option<f32>,
+    pub effective_ionic_strength_m: Option<f32>,
+
+    pub radius_of_gyration: Option<f64>,
+    pub ref_radius_of_gyration: Option<f64>,
+    pub secondary_structure_ref_count: Option<usize>,
+    pub secondary_structure_kept_count: Option<usize>,
+    pub surface_charged_residue_count: Option<usize>,
+    pub rmsf_ca: Option<f64>,
+    pub per_residue_rmsf_ca: Option<Vec<f64>>,
+    pub time_averaged_ca: Option<Vec<[f32; 3]>>,
+    pub coords_ca: Option<Vec<[f32; 3]>>,
+    pub coords_all: Option<Vec<[f32; 3]>>,
+    pub velocities_all: Option<Vec<[f32; 3]>>,
+    pub forces_all: Option<Vec<[f32; 3]>>,
+    pub per_residue_max_force: Option<Vec<f32>>,
+    pub water_coords: Option<Vec<[[f32; 3]; 3]>>,
+    pub water_velocities: Option<Vec<[f32; 3]>>,
+
+    pub atom_sasa: Option<Vec<f64>>,
+    pub total_sasa: Option<f64>,
+    pub hydrogen_bonds: Option<Vec<crate::engine::md_core::snapshot::HydrogenBond>>,
+    pub hydrogen_bond_count: Option<usize>,
+    pub pockets: Option<Vec<crate::pocket::NativePocket>>,
+
+    pub step_count: Option<usize>,
+    pub time_ps: Option<f64>,
+    pub last_clamped_count: Option<usize>,
+    pub last_clamped_mag: Option<f32>,
+}
+
+fn compute_m1(engine: &SpiceEngine, cfg: &MetricsConfig) -> f64 {
+    let temp_k = engine.env.temp_k as f64;
+    let mut hist: Vec<f64> = engine
+        .u_history
+        .iter()
+        .skip(cfg.u_skip)
+        .rev()
+        .take(cfg.u_window)
+        .copied()
+        .collect();
+    if hist.len() >= 2 {
+        hist.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let med = hist[hist.len() / 2];
+        for u in &mut hist {
+            *u = (*u - med).abs();
+        }
+        hist.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mad = hist[hist.len() / 2];
+        let sigma = mad * 1.4826;
+        if temp_k > 0.0 {
+            sigma / (KB_KCAL_MOL_K * temp_k)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    }
+}
+
+fn compute_solute_water_temps(engine: &SpiceEngine) -> (f64, f64) {
+    const NATIVE_TO_KCAL: f64 = 1.0 / 418.4;
+    const GAS_CONST_R: f64 = 0.001_987_204_1;
+
+    let mut ke_solute_raw = 0.0f64;
+    for a in &engine.state.atoms {
+        if !a.static_ {
+            ke_solute_raw += (a.mass * a.vel.magnitude_squared()) as f64;
+        }
+    }
+    let ke_solute = ke_solute_raw * 0.5 * NATIVE_TO_KCAL;
+    let water_dof = 6 * engine.state.water.len();
+    let solute_dof = engine.state.thermo_dof().saturating_sub(water_dof);
+    let t_solute = if solute_dof > 0 {
+        (2.0 * ke_solute) / (solute_dof as f64 * GAS_CONST_R)
+    } else {
+        0.0
+    };
+
+    let mut ke_water_raw = 0.0f64;
+    for w in &engine.state.water {
+        let m_o = w.o.mass;
+        let m_h0 = w.h0.mass;
+        let m_h1 = w.h1.mass;
+        let m_total = m_o + m_h0 + m_h1;
+        let v_com = (w.o.vel * m_o + w.h0.vel * m_h0 + w.h1.vel * m_h1) / m_total;
+        let v_o = w.o.vel - v_com;
+        let v_h0 = w.h0.vel - v_com;
+        let v_h1 = w.h1.vel - v_com;
+        ke_water_raw += (m_total * v_com.magnitude_squared()) as f64;
+        ke_water_raw += (m_o * v_o.magnitude_squared()
+            + m_h0 * v_h0.magnitude_squared()
+            + m_h1 * v_h1.magnitude_squared()) as f64;
+    }
+    let ke_water = ke_water_raw * 0.5 * NATIVE_TO_KCAL;
+    let t_water = if water_dof > 0 {
+        (2.0 * ke_water) / (water_dof as f64 * GAS_CONST_R)
+    } else {
+        0.0
+    };
+
+    (t_solute, t_water)
+}
+
+/// Compute only the requested [`Metric`] entities from `engine` without
+/// Engine-side parameter restrictions.
+pub fn read_metrics(
+    engine: &SpiceEngine,
+    metrics: &[Metric],
+    opts: Option<&MetricsOptions>,
+) -> MetricsData {
+    use std::collections::HashSet;
+
+    let default_opts = MetricsOptions::default();
+    let opts = opts.unwrap_or(&default_opts);
+    let requested: HashSet<Metric> = metrics.iter().copied().collect();
+    let mut out = MetricsData::default();
+
+    if requested.is_empty() {
+        return out;
+    }
+
+    let need_margin = requested.contains(&Metric::StabilityMargin);
+
+    // Lazy shared intermediates so requesting related metrics computes each once.
+    let rg_val = if requested.contains(&Metric::RadiusOfGyration)
+        || requested.contains(&Metric::M2)
+        || need_margin
+    {
+        Some(radius_of_gyration(engine))
+    } else {
+        None
+    };
+
+    let rg_ref_val = if requested.contains(&Metric::RefRadiusOfGyration)
+        || requested.contains(&Metric::M2)
+        || need_margin
+    {
+        Some(opts.reference_rg.unwrap_or_else(|| rg_val.unwrap_or_else(|| radius_of_gyration(engine))))
+    } else {
+        None
+    };
+
+    let ss_ref_owned: Option<Vec<(usize, usize)>> = if opts.reference_ss.is_none()
+        && (requested.contains(&Metric::M3)
+            || requested.contains(&Metric::SecondaryStructureRefCount)
+            || requested.contains(&Metric::SecondaryStructureKeptCount)
+            || need_margin)
+    {
+        Some(backbone_hbonds(engine, opts.config.hbond_n_o))
+    } else {
+        None
+    };
+    let ss_ref_slice: Option<&[(usize, usize)]> = opts
+        .reference_ss
+        .as_deref()
+        .or(ss_ref_owned.as_deref());
+
+    let ss_kept_val = if requested.contains(&Metric::M3)
+        || requested.contains(&Metric::SecondaryStructureKeptCount)
+        || need_margin
+    {
+        ss_ref_slice.map(|r| ss_kept_count(engine, r, opts.config.hbond_n_o))
+    } else {
+        None
+    };
+
+    let m1_val = if requested.contains(&Metric::M1) || need_margin {
+        Some(compute_m1(engine, &opts.config))
+    } else {
+        None
+    };
+
+    let m2_val = if requested.contains(&Metric::M2) || need_margin {
+        let rg = rg_val.unwrap();
+        let rg_ref = rg_ref_val.unwrap();
+        Some(if rg_ref.abs() > 1e-9 {
+            (rg - rg_ref).abs() / rg_ref.abs()
+        } else {
+            0.0
+        })
+    } else {
+        None
+    };
+
+    let m3_val = if requested.contains(&Metric::M3) || need_margin {
+        let ss_ref = ss_ref_slice.unwrap();
+        let kept = ss_kept_val.unwrap();
+        Some(if ss_ref.is_empty() {
+            0.0
+        } else {
+            1.0 - kept as f64 / ss_ref.len() as f64
+        })
+    } else {
+        None
+    };
+
+    let m4_val = if requested.contains(&Metric::M4) || need_margin {
+        Some(Metrics::clash_fraction(engine, &opts.config))
+    } else {
+        None
+    };
+
+    let m5_pair = if requested.contains(&Metric::M5)
+        || requested.contains(&Metric::SurfaceChargedResidueCount)
+        || need_margin
+    {
+        let temp_metrics = Metrics {
+            config: opts.config.clone(),
+            rg_ref: 0.0,
+            ss_ref: Vec::new(),
+        };
+        Some(temp_metrics.surface_charge_mismatch(engine))
+    } else {
+        None
+    };
+
+    if requested.contains(&Metric::M1) {
+        out.m1 = m1_val;
+    }
+    if requested.contains(&Metric::M2) {
+        out.m2 = m2_val;
+    }
+    if requested.contains(&Metric::M3) {
+        out.m3 = m3_val;
+    }
+    if requested.contains(&Metric::M4) {
+        out.m4 = m4_val;
+    }
+    if requested.contains(&Metric::M5) {
+        out.m5 = m5_pair.map(|(v, _)| v);
+    }
+    if need_margin {
+        let t = opts.stability_thresholds;
+        let margin = (1.0 - m1_val.unwrap() / t[0])
+            .min(1.0 - m2_val.unwrap() / t[1])
+            .min(1.0 - m3_val.unwrap() / t[2])
+            .min(1.0 - m4_val.unwrap() / t[3])
+            .min(1.0 - m5_pair.unwrap().0 / t[4]);
+        out.stability_margin = Some(margin);
+    }
+
+    // Energetics
+    if requested.contains(&Metric::PotentialEnergyKcal) {
+        out.potential_energy_kcal = Some(engine.state.potential_energy);
+    }
+    if requested.contains(&Metric::PotentialEnergyKj) {
+        out.potential_energy_kj = Some(engine.state.potential_energy * 4.184);
+    }
+    if requested.contains(&Metric::KineticEnergyKcal) {
+        out.kinetic_energy_kcal = Some(engine.state.kinetic_energy);
+    }
+    if requested.contains(&Metric::TotalEnergyKcal) {
+        out.total_energy_kcal = Some(engine.state.potential_energy + engine.state.kinetic_energy);
+    }
+    if requested.contains(&Metric::PotentialEnergyBondedKcal) {
+        out.potential_energy_bonded_kcal = Some(engine.state.potential_energy_bonded);
+    }
+    if requested.contains(&Metric::PotentialEnergyNonbondedKcal) {
+        out.potential_energy_nonbonded_kcal = Some(engine.state.potential_energy_nonbonded);
+    }
+    if requested.contains(&Metric::PotentialEnergyBetweenMolsKcal) {
+        out.potential_energy_between_mols_kcal =
+            Some(engine.state.potential_energy_between_mols.clone());
+    }
+    if requested.contains(&Metric::UHistoryKcal) {
+        out.u_history_kcal = Some(engine.u_history.iter().copied().collect());
+    }
+    if requested.contains(&Metric::DhDl) {
+        out.dh_dl = engine
+            .state
+            .alchemical
+            .mol_idx
+            .map(|_| engine.state.alchemical.dh_dl);
+    }
+
+    // Thermodynamics & Box
+    if requested.contains(&Metric::TemperatureK) {
+        out.temperature_k = Some(engine.state.last_temperature_k as f64);
+    }
+    if requested.contains(&Metric::SoluteTemperatureK)
+        || requested.contains(&Metric::WaterTemperatureK)
+    {
+        let (ts, tw) = compute_solute_water_temps(engine);
+        if requested.contains(&Metric::SoluteTemperatureK) {
+            out.solute_temperature_k = Some(ts);
+        }
+        if requested.contains(&Metric::WaterTemperatureK) {
+            out.water_temperature_k = Some(tw);
+        }
+    }
+    if requested.contains(&Metric::PressureBar) {
+        out.pressure_bar = Some(engine.state.last_pressure_bar);
+    }
+    if requested.contains(&Metric::VirialComponents) {
+        out.virial_components = Some(engine.state.virial_components());
+    }
+    if requested.contains(&Metric::BoxExtent) {
+        let e = engine.state.cell.extent;
+        out.box_extent = Some([e.x, e.y, e.z]);
+    }
+    if requested.contains(&Metric::BoxVolume) {
+        out.box_volume = Some(engine.state.cell.volume());
+    }
+    if requested.contains(&Metric::Density) {
+        let mut mass = 0.0f64;
+        for a in &engine.state.atoms {
+            mass += a.mass as f64;
+        }
+        mass += 18.015_28f64 * engine.state.water.len() as f64;
+        let vol = engine.state.cell.volume() as f64;
+        out.density = Some(if vol > 0.0 { mass / vol } else { 0.0 });
+    }
+    if requested.contains(&Metric::NetChargeE) {
+        out.net_charge_e = Some(engine.state.net_charge_e());
+    }
+    if requested.contains(&Metric::EffectiveIonicStrengthM) {
+        out.effective_ionic_strength_m = Some(engine.state.effective_ionic_strength_m());
+    }
+
+    // Structural & Conformational
+    if requested.contains(&Metric::RadiusOfGyration) {
+        out.radius_of_gyration = rg_val;
+    }
+    if requested.contains(&Metric::RefRadiusOfGyration) {
+        out.ref_radius_of_gyration = rg_ref_val;
+    }
+    if requested.contains(&Metric::SecondaryStructureRefCount) {
+        out.secondary_structure_ref_count = ss_ref_slice.map(|s| s.len());
+    }
+    if requested.contains(&Metric::SecondaryStructureKeptCount) {
+        out.secondary_structure_kept_count = ss_kept_val;
+    }
+    if requested.contains(&Metric::SurfaceChargedResidueCount) {
+        out.surface_charged_residue_count = m5_pair.map(|(_, c)| c);
+    }
+
+    if requested.contains(&Metric::RmsfCa) || requested.contains(&Metric::PerResidueRmsfCa) {
+        let ca_avg = engine.time_averaged_ca();
+        let mut per_res = Vec::with_capacity(engine.topology.ca_indices.len());
+        let mut sum_sq = 0.0f64;
+        if ca_avg.len() == engine.topology.ca_indices.len() && !ca_avg.is_empty() {
+            for (&ai, avg) in engine.topology.ca_indices.iter().zip(&ca_avg) {
+                let p = engine.state.atoms[ai].posit;
+                let dx = (p.x - avg[0]) as f64;
+                let dy = (p.y - avg[1]) as f64;
+                let dz = (p.z - avg[2]) as f64;
+                let d2 = dx * dx + dy * dy + dz * dz;
+                sum_sq += d2;
+                per_res.push(d2.sqrt());
+            }
+            if requested.contains(&Metric::RmsfCa) {
+                out.rmsf_ca = Some((sum_sq / per_res.len() as f64).sqrt());
+            }
+            if requested.contains(&Metric::PerResidueRmsfCa) {
+                out.per_residue_rmsf_ca = Some(per_res);
+            }
+        } else {
+            if requested.contains(&Metric::RmsfCa) {
+                out.rmsf_ca = Some(0.0);
+            }
+            if requested.contains(&Metric::PerResidueRmsfCa) {
+                out.per_residue_rmsf_ca = Some(vec![0.0; engine.topology.ca_indices.len()]);
+            }
+        }
+        if requested.contains(&Metric::TimeAveragedCa) {
+            out.time_averaged_ca = Some(ca_avg);
+        }
+    } else if requested.contains(&Metric::TimeAveragedCa) {
+        out.time_averaged_ca = Some(engine.time_averaged_ca());
+    }
+
+    if requested.contains(&Metric::CoordsCa) {
+        out.coords_ca = Some(
+            engine
+                .topology
+                .ca_indices
+                .iter()
+                .map(|&i| {
+                    let p = engine.state.atoms[i].posit;
+                    [p.x, p.y, p.z]
+                })
+                .collect(),
+        );
+    }
+    if requested.contains(&Metric::CoordsAll) {
+        out.coords_all = Some(
+            engine
+                .state
+                .atoms
+                .iter()
+                .map(|a| [a.posit.x, a.posit.y, a.posit.z])
+                .collect(),
+        );
+    }
+    if requested.contains(&Metric::VelocitiesAll) {
+        out.velocities_all = Some(
+            engine
+                .state
+                .atoms
+                .iter()
+                .map(|a| [a.vel.x, a.vel.y, a.vel.z])
+                .collect(),
+        );
+    }
+    if requested.contains(&Metric::ForcesAll) {
+        out.forces_all = Some(
+            engine
+                .state
+                .atoms
+                .iter()
+                .map(|a| [a.force.x, a.force.y, a.force.z])
+                .collect(),
+        );
+    }
+    if requested.contains(&Metric::PerResidueMaxForce) {
+        let mut per_res = Vec::with_capacity(engine.topology.residues.len());
+        for r in &engine.topology.residues {
+            let max_f = r
+                .atom_indices
+                .iter()
+                .filter_map(|&ai| engine.state.atoms.get(ai))
+                .map(|a| a.force.magnitude())
+                .fold(0.0f32, f32::max);
+            per_res.push(max_f);
+        }
+        out.per_residue_max_force = Some(per_res);
+    }
+    if requested.contains(&Metric::WaterCoords) {
+        out.water_coords = Some(
+            engine
+                .state
+                .water
+                .iter()
+                .map(|w| {
+                    [
+                        [w.o.posit.x, w.o.posit.y, w.o.posit.z],
+                        [w.h0.posit.x, w.h0.posit.y, w.h0.posit.z],
+                        [w.h1.posit.x, w.h1.posit.y, w.h1.posit.z],
+                    ]
+                })
+                .collect(),
+        );
+    }
+    if requested.contains(&Metric::WaterVelocities) {
+        out.water_velocities = Some(
+            engine
+                .state
+                .water
+                .iter()
+                .map(|w| [w.o.vel.x, w.o.vel.y, w.o.vel.z])
+                .collect(),
+        );
+    }
+
+    // Surface, H-Bonds & Pockets
+    if requested.contains(&Metric::AtomSasa) || requested.contains(&Metric::TotalSasa) {
+        let sasa = engine
+            .state
+            .atom_sasa(opts.sasa_probe_radius, opts.sasa_n_sphere);
+        if requested.contains(&Metric::TotalSasa) {
+            out.total_sasa = Some(sasa.iter().sum());
+        }
+        if requested.contains(&Metric::AtomSasa) {
+            out.atom_sasa = Some(sasa);
+        }
+    }
+
+    if requested.contains(&Metric::HydrogenBonds) || requested.contains(&Metric::HydrogenBondCount) {
+        let atom_posits: Vec<_> = engine
+            .state
+            .atoms
+            .iter()
+            .map(|a| engine.state.cell.wrap(a.posit))
+            .collect();
+        let mut water_o = Vec::with_capacity(engine.state.water.len());
+        let mut water_h0 = Vec::with_capacity(engine.state.water.len());
+        let mut water_h1 = Vec::with_capacity(engine.state.water.len());
+        for w in &engine.state.water {
+            water_o.push(w.o.posit);
+            water_h0.push(w.h0.posit);
+            water_h1.push(w.h1.posit);
+        }
+        let hbonds = crate::engine::md_core::snapshot::compute_h_bonds(
+            &engine.state.atoms,
+            &atom_posits,
+            &engine.state.adjacency_list,
+            &water_o,
+            &water_h0,
+            &water_h1,
+            &engine.state.cell,
+        );
+        if requested.contains(&Metric::HydrogenBondCount) {
+            out.hydrogen_bond_count = Some(hbonds.len());
+        }
+        if requested.contains(&Metric::HydrogenBonds) {
+            out.hydrogen_bonds = Some(hbonds);
+        }
+    }
+
+    if requested.contains(&Metric::Pockets) {
+        out.pockets = Some(crate::pocket::calculate_engine_pockets(
+            engine,
+            opts.pocket_grid_spacing,
+        ));
+    }
+
+    // Step Diagnostics
+    if requested.contains(&Metric::StepCount) {
+        out.step_count = Some(engine.state.step_count);
+    }
+    if requested.contains(&Metric::TimePs) {
+        out.time_ps = Some(engine.state.time);
+    }
+    if requested.contains(&Metric::LastClampedCount) {
+        out.last_clamped_count = Some(engine.state.last_clamped_count);
+    }
+    if requested.contains(&Metric::LastClampedMag) {
+        out.last_clamped_mag = Some(engine.state.last_clamped_mag);
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod open_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn metric_enum_is_distinct_and_hashable() {
+        use std::collections::HashSet;
+        let mut set = HashSet::new();
+        set.insert(Metric::M1);
+        set.insert(Metric::PotentialEnergyKcal);
+        set.insert(Metric::TemperatureK);
+        set.insert(Metric::Pockets);
+        assert_eq!(set.len(), 4);
+        assert!(set.contains(&Metric::M1));
+    }
+
+    #[test]
+    fn metrics_options_defaults_are_unrestricted() {
+        let opts = MetricsOptions::default();
+        assert_eq!(opts.sasa_probe_radius, 1.4);
+        assert_eq!(opts.sasa_n_sphere, 100);
+        assert_eq!(opts.pocket_grid_spacing, 1.0);
+        assert_eq!(opts.stability_thresholds, [1e5, 0.15, 0.55, 0.05, 1.0]);
+    }
+}

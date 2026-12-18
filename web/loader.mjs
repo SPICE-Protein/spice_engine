@@ -106,6 +106,24 @@ class Spice {
   build(mmCifText, params) {
     return this._buildFrom(mmCifText, params);
   }
+
+  /** ChimeraX-style command / metric autocomplete. */
+  completeCommand(prefix = "") {
+    const bytes = enc.encode(prefix);
+    const ptr = this._put(bytes);
+    let rc, out;
+    try {
+      rc = this.exports.spice_complete_command(ptr, bytes.length);
+      if (rc < 0) {
+        const e = this._outJson();
+        throw new Error(`spice_complete_command failed: ${e && e.error ? e.error : rc}`);
+      }
+      out = this._outJson();
+    } finally {
+      this._drop(ptr, bytes.length);
+    }
+    return out;
+  }
 }
 
 // Build params the native `Engine.build` mirrors. All optional; documented keys:
@@ -444,6 +462,34 @@ class SpiceEngine {
     for (const k of Object.keys(wire)) if (wire[k] === undefined) delete wire[k];
     const out = this._jsonArg("spice_equilibrate", wire);
     if (out && out.error) throw new Error(`equilibrate failed: ${out.error}`);
+    return out;
+  }
+
+  /** Execute a single ChimeraX-style SPICE Engine Command line. */
+  runCommand(line) {
+    const bytes = enc.encode(line);
+    const ptr = this.spice._put(bytes);
+    let rc, out;
+    try {
+      rc = this.spice.exports.spice_run_command(this.handle, ptr, bytes.length);
+      out = this._json(rc);
+    } finally {
+      this.spice._drop(ptr, bytes.length);
+    }
+    return out;
+  }
+
+  /** Execute a multi-line .secs (SPICE Engine Command Script) string. */
+  runSecs(script) {
+    const bytes = enc.encode(script);
+    const ptr = this.spice._put(bytes);
+    let rc, out;
+    try {
+      rc = this.spice.exports.spice_run_secs(this.handle, ptr, bytes.length);
+      out = this._json(rc);
+    } finally {
+      this.spice._drop(ptr, bytes.length);
+    }
     return out;
   }
 

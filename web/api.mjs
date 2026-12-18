@@ -244,6 +244,13 @@ export class Sim {
    *  Defaults match Python; resets the metrics/pseudo-label history on success. */
   equilibrate(opts = {}) { this._need(); return this.engine.equilibrate(opts); }
 
+  /** Execute a single ChimeraX-style SPICE Engine Command line. */
+  runCommand(line) { this._need(); return this.engine.runCommand(line); }
+  /** Execute a multi-line `.secs` (SPICE Engine Command Script) string. */
+  runSecs(script) { this._need(); return this.engine.runSecs(script); }
+  /** ChimeraX-style command / metric autocomplete. */
+  completeCommand(prefix = "") { return this.spice.completeCommand(prefix); }
+
   /**
    * Drive the loop for a renderer: steps then calls onFrame(this, metrics).
    * requestAnimationFrame when present, setInterval(fps) otherwise.

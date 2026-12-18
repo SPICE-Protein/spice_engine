@@ -610,7 +610,7 @@ impl MdState {
         let scale = schedule.coulomb_scale as f64;
         let alch_atom_range = self.alchemical_atom_range();
 
-        let (mut f_recip, mut e_recip, mut virial_from_kspace, alch_cross_dh_dl) =
+        let (mut f_recip, mut e_recip, mut virial_from_kspace, alch_cross_dh_dl, recip_cross_e) =
             match &mut self.pme_recip {
                 Some(pme_recip) => {
                     let mut eval = |charges: &[f32]| -> (Vec<Vec3>, f64, f64) {
@@ -666,16 +666,18 @@ impl MdState {
                             e_scaled,
                             virial_scaled,
                             schedule.coulomb_dscale_dlambda as f64 * cross_energy,
+                            cross_energy,
                         )
                     } else {
                         let (f, e, virial) = eval(&q_all);
-                        (f, e, virial, 0.0)
+                        (f, e, virial, 0.0, 0.0)
                     }
                 }
                 None => {
                     panic!("No PME recip available; not computing SPME recip.");
                 }
             };
+        self.alchemical.recip_cross_energy = recip_cross_e;
 
         // println!("F Recip: {:.6?}", f_recip[0]);
 
@@ -878,6 +880,7 @@ impl MdState {
 // Pressure-audit accessor (v1.3.8 dev): expose the exclusion pair lists to the
 // FFI `debug_state_dump` without shifting any of the lines above (anchors).
 impl MdState {
+    #[allow(dead_code)]
     pub(crate) fn pairs_lists(
         &self,
     ) -> (

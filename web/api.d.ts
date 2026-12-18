@@ -188,7 +188,25 @@ export declare class Sim {
     holdSteps?: number; restrainHydrogens?: boolean; frictionGamma?: number;
   }): Metrics;
 
+  runCommand(line: string): CommandReport;
+  runSecs(script: string): CommandReport;
+  completeCommand(prefix?: string): string[];
+
   dispose(): void;
+}
+
+export interface CommandReport {
+  logs: string[];
+  metrics: Record<string, unknown> | null;
+  plot_metrics: string[];
+  watch_metrics: string[];
+  plot_window: number;
+  steps_executed: number;
+  traj_enabled: boolean;
+  paused: boolean | null;
+  should_quit: boolean;
+  open_request: Record<string, unknown> | null;
+  script_request: string | null;
 }
 
 export declare function createSim(opts?: { wasm?: string; log?: (msg: string) => void }): Promise<Sim>;

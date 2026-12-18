@@ -129,12 +129,12 @@ mod tests {
         let epsilon = [0.2; 8];
         let q = [0.15; 8];
         let batch = PairBatch8 {
-            dx: f32x8::new(dx),
-            dy: f32x8::new(dy),
-            dz: f32x8::new(dz),
-            sigma: f32x8::new(sigma),
-            epsilon: f32x8::new(epsilon),
-            charge_product: f32x8::new(q),
+            dx: f32x8::from_array(dx),
+            dy: f32x8::from_array(dy),
+            dz: f32x8::from_array(dz),
+            sigma: f32x8::from_array(sigma),
+            epsilon: f32x8::from_array(epsilon),
+            charge_product: f32x8::from_array(q),
         };
         for lane in 0..8 {
             let (got_f, got_e) = batch.lane_with_safety(lane, 332.0522);

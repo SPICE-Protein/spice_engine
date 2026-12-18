@@ -1,5 +1,4 @@
 #![allow(non_snake_case)]
-#![allow(confusable_idents)]
 
 //! See the [Readme](https://github.com/David-OConnor/dynamics/blob/main/README.md) for a general overview,
 //! or [Molchanica docs, MD section](https://www.athanorlab.com/docs/md.html) for more information about
@@ -133,7 +132,7 @@ mod gpu_interface;
 #[path = "../constraints/minimize_energy.rs"]
 pub mod minimize_energy;
 
-#[path = "../forcefield/alchemical.rs"]
+#[path = "../forcefield/alchemical/mod.rs"]
 pub mod alchemical;
 #[path = "../preparation/param_inference/mod.rs"]
 pub mod param_inference;
@@ -808,6 +807,14 @@ pub struct MdState {
     /// each other.  Chosen as the lowest N for which no such files exist yet.
     /// `None` until the first call to `handle_ss_file_writes`.
     pub run_index: Option<usize>,
+    /// Optional custom output directory for trajectory files (`None` = `./md_out`).
+    pub traj_out_dir: Option<std::path::PathBuf>,
+    /// Optional fixed filename prefix for trajectory files (`None` = auto `traj_{run_index}`).
+    pub traj_file_prefix: Option<String>,
+    /// Optional flush interval in steps for queued disk frames (`None` = 2000).
+    pub traj_flush_interval: Option<usize>,
+    /// Whether to include explicit water in trajectory files (`None` = `true`).
+    pub traj_include_water: Option<bool>,
 }
 
 impl MdState {
@@ -1510,6 +1517,9 @@ impl MdState {
         }
 
         self.alchemical.dh_dl = 0.0;
+        self.alchemical.recip_cross_energy = 0.0;
+        self.alchemical.boresch_energy = 0.0;
+        self.alchemical.dh_dl_restraint = 0.0;
     }
 
     /// Entry point for force application. This includes bonded, non-bonded (LJ and Coulomb/SPME), and
@@ -1655,6 +1665,7 @@ impl MdState {
         }
 
         self.apply_efield();
+        self.apply_boresch_restraint();
     }
 
     /// Uniform (optionally cosine-oscillating) external electric field.
@@ -2549,6 +2560,30 @@ impl MdState {
         self.mass_accel_factor = self.atoms.iter().map(|a| KCAL_TO_NATIVE / a.mass).collect();
         self.lj_tables = LjTables::new(&self.atoms);
         self.thermo_dof = self.dof_for_thermo();
+    }
+
+    /// Rebuild all derived runtime caches (mass/accel, LJ tables, thermo DOF,
+    /// 1-2/1-3/1-4 exclusions, neighbor lists, PME reciprocal workspace, and SIMD
+    /// packs) after restoring `MdState` from a serialized checkpoint.
+    pub fn rebuild_runtime_caches(&mut self, dev: &ComputationDevice) {
+        self.refresh_species_tables();
+        self.pairs_excluded_12_13.clear();
+        self.pairs_14_scaled.clear();
+        self.setup_nonbonded_exclusion_scale_flags();
+        self.neighbors_nb = NeighborsNb::new(self.cfg.neighbor_skin, self.cfg.coulomb_cutoff);
+        self.build_all_neighbors(dev);
+        self.regen_pme(dev);
+        #[cfg(target_arch = "x86_64")]
+        self.pack_atoms();
+        self.spme_force_prev = None;
+        self.kinetic_energy = self.measure_kinetic_energy();
+        self.last_temperature_k = self.measure_temperature() as f32;
+        let n_mols = self.mol_start_indices.len();
+        if n_mols <= 256 {
+            self.potential_energy_between_mols = vec![0.0; n_mols * n_mols];
+        } else {
+            self.potential_energy_between_mols.clear();
+        }
     }
 
     /// Add `n_pairs` Na⁺/Cl⁻ ion pairs to reach a target ionic strength, each pair

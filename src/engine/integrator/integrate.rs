@@ -957,6 +957,7 @@ impl MdState {
     /// (potential_energy, total_virial_kcal, pressure_bar). Finite-differencing
     /// the energy across ±lam gives the thermodynamic virial −∂E/∂lnV, which
     /// discriminates "the pair kernel says so" from "the accumulator says so".
+    #[allow(dead_code)]
     pub(crate) fn debug_rigid_scale_probe(
         &mut self,
         lam: f64,

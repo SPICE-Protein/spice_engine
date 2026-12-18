@@ -27,12 +27,14 @@ use pyo3::exceptions::{PyDeprecationWarning, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use std::path::PathBuf;
+
 use crate::actions::ForceAction;
 use crate::builder::BuildOptions;
-use crate::engine::SpiceEngine;
+use crate::engine::{SpiceEngine, TrajectoryConfig, TrajectoryFormat};
 use crate::env::{BuildScalars, EnvParams, EnvSpec, ResolvedBuild, resolve_build_args};
 use crate::equilibrate::EquilConfig;
-use crate::metrics::{Metrics, MetricsConfig};
+use crate::metrics::{Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions};
 use crate::structure::{AtomInput, StructureInput, build_from_input};
 
 /// Lazily loaded Amber parameter set (load once per process).
@@ -48,432 +50,11 @@ fn err<T>(msg: impl Into<String>) -> PyResult<T> {
 }
 
 /// In-memory molecular structure (atom arrays), fed by Python.
-#[pyclass(name = "Structure", module = "spice_engine", skip_from_py_object)]
-#[derive(Clone)]
-pub struct PyStructure {
-    pub inner: StructureInput,
-}
 
-#[pymethods]
-impl PyStructure {
-    #[new]
-    fn new() -> Self {
-        Self {
-            inner: StructureInput::default(),
-        }
-    }
+use super::scan::command_report_to_pydict;
+use super::structure::{build_options, resolve_env};
+use super::{PyEnv, PyMetric, PyMetricsData, PyMetricsOptions, PyStructure, PyTrajectoryConfig, PyTrajectoryFormat};
 
-    /// Build from parallel numpy arrays (all length N):
-    ///   atom_names: [N] str   (e.g. "CA", "N", "O", "CB")
-    ///   elements:   [N] str   (e.g. "C", "N", "O", "S")
-    ///   res_seq:    [N] int
-    ///   res_names:  [N] str   (3-letter, e.g. "ALA")
-    ///   coords:     [N, 3] f32  (Å)
-    ///   occupancy:  [N] f32 (optional; default 1.0). MUST be provided for
-    ///               altloc-heavy structures — `dedup_altloc` keeps the
-    ///               highest-occupancy conformer; dropping occupancy mixes
-    ///               overlapping conformers (hard clash that blows up MD).
-    #[staticmethod]
-    #[pyo3(signature = (atom_names, elements, res_seq, res_names, coords, occupancy=None))]
-    fn from_atoms(
-        atom_names: Vec<String>,
-        elements: Vec<String>,
-        res_seq: Vec<i32>,
-        res_names: Vec<String>,
-        coords: PyReadonlyArray2<'_, f32>,
-        occupancy: Option<PyReadonlyArray1<'_, f32>>,
-    ) -> PyResult<Self> {
-        let shape = coords.as_array().shape().to_vec();
-        if shape[1] != 3 {
-            return err(format!("coords must be [N,3], got {shape:?}"));
-        }
-        let n = shape[0];
-        if atom_names.len() != n
-            || elements.len() != n
-            || res_seq.len() != n
-            || res_names.len() != n
-        {
-            return err(format!(
-                "array length mismatch: atoms={} elms={} res_seq={} res_names={} coords={n}",
-                atom_names.len(),
-                elements.len(),
-                res_seq.len(),
-                res_names.len()
-            ));
-        }
-        let occ = occupancy.as_ref().map(|o| {
-            let a = o.as_array();
-            if a.len() != n {
-                return Err(format!("occupancy length {} != coords {n}", a.len()));
-            }
-            Ok(a.iter().copied().collect::<Vec<f32>>())
-        });
-        let occ = match occ {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => return err(e),
-            None => vec![1.0f32; n],
-        };
-        let c = coords.as_array();
-        let mut input = StructureInput::default();
-        for i in 0..n {
-            let element = na_seq::Element::from_letter(&elements[i])
-                .map_err(|_| PyValueError::new_err(format!("bad element '{}'", elements[i])))?;
-            input.push(AtomInput {
-                chain_id: "A".to_string(),
-                res_seq: res_seq[i],
-                res_name: res_names[i].clone(),
-                atom_name: atom_names[i].clone(),
-                element,
-                x: c[[i, 0]],
-                y: c[[i, 1]],
-                z: c[[i, 2]],
-                occupancy: occ[i],
-            });
-        }
-        Ok(Self { inner: input })
-    }
-
-    /// Convenience: load an mmCIF from disk (testing / ad-hoc; the production
-    /// path is Python's own pipeline feeding `from_atoms`).
-    #[staticmethod]
-    fn from_mmcif(path: &str) -> PyResult<Self> {
-        let mm = bio_files::MmCif::load(std::path::Path::new(path))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let mut input = StructureInput::default();
-        for r in &mm.residues {
-            if matches!(r.res_type, bio_files::ResidueType::Water) {
-                continue;
-            }
-            let res_name = match &r.res_type {
-                bio_files::ResidueType::AminoAcid(aa) => {
-                    aa.to_str(na_seq::AaIdent::ThreeLetters).to_string()
-                }
-                _ => continue,
-            };
-            for sn in &r.atom_sns {
-                let Some(a) = mm.atoms.iter().find(|a| &a.serial_number == sn) else {
-                    continue;
-                };
-                input.push(AtomInput {
-                    chain_id: "A".to_string(),
-                    res_seq: r.serial_number as i32,
-                    res_name: res_name.clone(),
-                    atom_name: a
-                        .type_in_res
-                        .as_ref()
-                        .map(|t| t.to_string())
-                        .or_else(|| a.type_in_res_general.clone())
-                        .unwrap_or_default(),
-                    element: a.element,
-                    x: a.posit.x as f32,
-                    y: a.posit.y as f32,
-                    z: a.posit.z as f32,
-                    occupancy: a.occupancy.unwrap_or(1.0),
-                });
-            }
-        }
-        Ok(Self { inner: input })
-    }
-
-    fn sequence(&self) -> PyResult<String> {
-        self.inner.sequence().map_err(PyValueError::new_err)
-    }
-
-    fn residue_count(&self) -> usize {
-        self.inner.residue_count()
-    }
-}
-
-/// Build-environment recipe (v1.3.7). ONE `Env` drives both
-/// `Engine.build(structure, env=e)` and
-/// `Engine.mutate_with_solvent_reuse(structure, env=e)`: the long scalar
-/// chain is defined once and can never drift between the two calls. All
-/// fields are plain attributes — build once, tweak one knob, rebuild:
-///
-/// ```python
-/// e = se.Env(ph=7.0, temp_k=310.0, pressure=0.0, ionic_strength_m=0.15)
-/// eng = se.Engine.build(structure, env=e)
-/// e.temp_k = 350.0                     # attribute is `temp_k`, not `temp`
-/// hot = eng.mutate_with_solvent_reuse(structure, env=e)
-/// ```
-///
-/// Passing `env=` together with any individual scalar raises (no silent
-/// override ambiguity). The legacy positional style
-/// `(structure, ph, temp, pressure, ionic_strength_m, relax_iters, tolerance)`
-/// stays fully supported and un-deprecated.
-#[pyclass(name = "Env", module = "spice_engine", skip_from_py_object)]
-#[derive(Clone)]
-pub struct PyEnv {
-    #[pyo3(get, set)]
-    ph: f32,
-    #[pyo3(get, set)]
-    temp_k: f32,
-    #[pyo3(get, set)]
-    pressure_bar: f32,
-    #[pyo3(get, set)]
-    ionic_strength_m: f32,
-    /// Iteration cap of the build-tail L-BFGS minimization.
-    #[pyo3(get, set)]
-    relax_iters: usize,
-    /// Minimization convergence tolerance.
-    #[pyo3(get, set)]
-    tolerance: f32,
-    #[pyo3(get, set)]
-    strict_incomplete: bool,
-    #[pyo3(get, set)]
-    mg_cl2_m: f32,
-    #[pyo3(get, set)]
-    ca_cl2_m: f32,
-    #[pyo3(get, set)]
-    sr_cl2_m: f32,
-    #[pyo3(get, set)]
-    ba_cl2_m: f32,
-    #[pyo3(get, set)]
-    redox_reducing: f32,
-    /// JSON channel to the cosolvent presets/custom-spec parser.
-    #[pyo3(get, set)]
-    cosolvents_json: String,
-    /// JSON channel to the general-salt registry parser.
-    #[pyo3(get, set)]
-    salts_json: String,
-    /// Solvent box padding (Å) around the solute; 0 = engine default (10 Å,
-    /// folded-state-sized). Denature/refold (PFDE) runs must raise this so
-    /// the unfolded contour fits inside the cell (see env::EnvSpec::box_pad_a).
-    #[pyo3(get, set)]
-    box_pad_a: f32,
-}
-
-#[pymethods]
-impl PyEnv {
-    #[new]
-    #[pyo3(signature = (ph = 7.0, temp_k = 310.0, pressure_bar = 1.0, ionic_strength_m = 0.0,
-                        relax_iters = 2000, tolerance = 2.0, strict_incomplete = true,
-                        mg_cl2_m = 0.0, ca_cl2_m = 0.0, sr_cl2_m = 0.0, ba_cl2_m = 0.0,
-                        redox_reducing = 0.0, cosolvents_json = "", salts_json = "",
-                        box_pad_a = 0.0))]
-    // Python constructor mirrors every EnvSpec field; clippy's Rust-idiom
-    // arg-count advice does not apply to a kwargs surface.
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        ph: f32,
-        temp_k: f32,
-        pressure_bar: f32,
-        ionic_strength_m: f32,
-        relax_iters: usize,
-        tolerance: f32,
-        strict_incomplete: bool,
-        mg_cl2_m: f32,
-        ca_cl2_m: f32,
-        sr_cl2_m: f32,
-        ba_cl2_m: f32,
-        redox_reducing: f32,
-        cosolvents_json: &str,
-        salts_json: &str,
-        box_pad_a: f32,
-    ) -> Self {
-        Self {
-            ph,
-            temp_k,
-            pressure_bar,
-            ionic_strength_m,
-            relax_iters,
-            tolerance,
-            strict_incomplete,
-            mg_cl2_m,
-            ca_cl2_m,
-            sr_cl2_m,
-            ba_cl2_m,
-            redox_reducing,
-            cosolvents_json: cosolvents_json.to_string(),
-            salts_json: salts_json.to_string(),
-            box_pad_a,
-        }
-    }
-
-    /// Convenience alias: `Env(pressure=...)` reads like every other call
-    /// site in the project; the canonical attribute stays `pressure_bar`.
-    #[getter]
-    fn pressure(&self) -> f32 {
-        self.pressure_bar
-    }
-
-    #[setter]
-    fn set_pressure(&mut self, v: f32) {
-        self.pressure_bar = v;
-    }
-
-    /// The recipe as a plain dict (keys = attribute names).
-    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let d = PyDict::new(py);
-        d.set_item("ph", self.ph)?;
-        d.set_item("temp_k", self.temp_k)?;
-        d.set_item("pressure_bar", self.pressure_bar)?;
-        d.set_item("ionic_strength_m", self.ionic_strength_m)?;
-        d.set_item("relax_iters", self.relax_iters)?;
-        d.set_item("tolerance", self.tolerance)?;
-        d.set_item("strict_incomplete", self.strict_incomplete)?;
-        d.set_item("mg_cl2_m", self.mg_cl2_m)?;
-        d.set_item("ca_cl2_m", self.ca_cl2_m)?;
-        d.set_item("sr_cl2_m", self.sr_cl2_m)?;
-        d.set_item("ba_cl2_m", self.ba_cl2_m)?;
-        d.set_item("redox_reducing", self.redox_reducing)?;
-        d.set_item("cosolvents_json", &self.cosolvents_json)?;
-        d.set_item("salts_json", &self.salts_json)?;
-        d.set_item("box_pad_a", self.box_pad_a)?;
-        Ok(d)
-    }
-
-    fn __repr__(&self) -> String {
-        let salt = match (self.mg_cl2_m, self.ca_cl2_m, self.sr_cl2_m, self.ba_cl2_m) {
-            (0.0, 0.0, 0.0, 0.0) => String::new(),
-            (mg, ca, sr, ba) => format!(" mg={mg} ca={ca} sr={sr} ba={ba}"),
-        };
-        let cosolv = if self.cosolvents_json.is_empty() {
-            String::new()
-        } else {
-            " +cosolvents".to_string()
-        };
-        let salts = if self.salts_json.is_empty() {
-            String::new()
-        } else {
-            " +salts_json".to_string()
-        };
-        let boxp = if self.box_pad_a > 0.0 {
-            format!(" box_pad_a={}", self.box_pad_a)
-        } else {
-            String::new()
-        };
-        format!(
-            "<Env ph={} temp_k={} pressure_bar={} ionic_strength_m={} relax_iters={} tolerance={} strict={}{}{}{}{}>",
-            self.ph,
-            self.temp_k,
-            self.pressure_bar,
-            self.ionic_strength_m,
-            self.relax_iters,
-            self.tolerance,
-            self.strict_incomplete,
-            salt,
-            cosolv,
-            salts,
-            boxp,
-        )
-    }
-}
-
-impl PyEnv {
-    fn to_spec(&self) -> EnvSpec {
-        EnvSpec {
-            ph: self.ph,
-            temp_k: self.temp_k,
-            pressure_bar: self.pressure_bar,
-            ionic_strength_m: self.ionic_strength_m,
-            relax_iters: self.relax_iters,
-            tolerance: self.tolerance,
-            strict_incomplete: self.strict_incomplete,
-            mg_cl2_m: self.mg_cl2_m,
-            ca_cl2_m: self.ca_cl2_m,
-            sr_cl2_m: self.sr_cl2_m,
-            ba_cl2_m: self.ba_cl2_m,
-            redox_reducing: self.redox_reducing,
-            cosolvents_json: self.cosolvents_json.clone(),
-            salts_json: self.salts_json.clone(),
-            box_pad_a: self.box_pad_a,
-        }
-    }
-}
-
-/// Shared "scalars OR Env" front-door for build & mutate_with_solvent_reuse
-/// (v1.3.7). Resolution rules live in the pure kernel
-/// (`env::resolve_build_args`); this only marshals Python types and raises
-/// the DeprecationWarning for explicitly-passed trailing scalars.
-#[allow(clippy::too_many_arguments)]
-fn resolve_env(
-    py: Python<'_>,
-    env: Option<PyRef<'_, PyEnv>>,
-    ph: Option<f32>,
-    temp: Option<f32>,
-    pressure: Option<f32>,
-    ionic_strength_m: Option<f32>,
-    relax_iters: Option<usize>,
-    tolerance: Option<f32>,
-    strict_incomplete: Option<bool>,
-    mg_molar: Option<f32>,
-    ca_molar: Option<f32>,
-    sr_molar: Option<f32>,
-    ba_molar: Option<f32>,
-    redox_reducing: Option<f32>,
-    cosolvents_json: Option<&str>,
-    salts_json: Option<&str>,
-) -> PyResult<ResolvedBuild> {
-    let scalars = BuildScalars {
-        ph,
-        temp,
-        pressure,
-        ionic_strength_m,
-        relax_iters,
-        tolerance,
-        strict_incomplete,
-        mg_molar,
-        ca_molar,
-        sr_molar,
-        ba_molar,
-        redox_reducing,
-        cosolvents_json: cosolvents_json.map(str::to_owned),
-        salts_json: salts_json.map(str::to_owned),
-    };
-    let spec = env.map(|e| e.to_spec());
-    let resolved = resolve_build_args(&scalars, spec.as_ref()).map_err(PyValueError::new_err)?;
-    warn_deprecated_scalars(py, &resolved)?;
-    Ok(resolved)
-}
-
-/// Turn resolved scalars into `BuildOptions` (shared by build & mutate).
-fn build_options(r: &ResolvedBuild) -> PyResult<BuildOptions> {
-    let d = BuildOptions::default();
-    Ok(BuildOptions {
-        env: r.env,
-        cosolvents: crate::engine::md_core::cosolvent_presets::parse_cosolvents_json(
-            &r.cosolvents_json,
-        )
-        .map_err(PyValueError::new_err)?,
-        // v1.3.2 general electrolyte channel, e.g.
-        // `[{"cation":"K+","anion":"Cl-","molarity":0.15}]` — names
-        // resolve through the provenance-locked ion registry and the
-        // stoichiometry is derived from their charges.
-        salts: crate::engine::md_core::species::parse_salts_json(&r.salts_json)
-            .map_err(PyValueError::new_err)?,
-        relax_iters: Some(r.relax_iters),
-        energy_minimization_tolerance: r.tolerance,
-        strict_incomplete_residues: r.strict_incomplete,
-        // 0.0 sentinel = engine default (10 A). Env-only knob; see
-        // env::EnvSpec::box_pad_a for why denature/refold needs a big box.
-        box_padding_angstrom: if r.box_pad_a > 0.0 {
-            r.box_pad_a
-        } else {
-            d.box_padding_angstrom
-        },
-        ..d
-    })
-}
-
-/// v1.3.7: trailing env scalars passed straight to build/mutate still work
-/// but earn a DeprecationWarning pointing at `se.Env(...)`.
-fn warn_deprecated_scalars(py: Python<'_>, r: &ResolvedBuild) -> PyResult<()> {
-    if r.deprecated_used.is_empty() {
-        return Ok(());
-    }
-    let category = py.get_type::<PyDeprecationWarning>();
-    let msg = std::ffi::CString::new(format!(
-        "spice_engine: {} passed directly to build()/mutate_with_solvent_reuse() \
-         is deprecated - fold it into a reusable se.Env(...) object and pass env=... \
-         (see docs/capabilities.md)",
-        r.deprecated_used.join(", ")
-    ))
-    .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    PyErr::warn(py, &category, msg.as_c_str(), 2)
-}
-
-/// The MD engine wrapper exposed to Python.
 #[pyclass(name = "Engine", module = "spice_engine")]
 pub struct PyEngine {
     pub engine: SpiceEngine,
@@ -485,6 +66,8 @@ pub struct PyEngine {
     /// Reused row storage for NumPy coordinate conversion.
     pub coords_scratch: Vec<Vec<f32>>,
     pub flat_coords_scratch: Vec<f32>,
+    /// Stateful ChimeraX-style command / `.secs` session.
+    pub command_session: crate::command::CommandSession,
 }
 
 #[pymethods]
@@ -1225,11 +808,6 @@ impl PyEngine {
     /// with a neighbor grid.
     #[pyo3(signature = (probe_radius = 1.4, n_sphere = 200))]
     fn atom_sasa(&self, probe_radius: f64, n_sphere: usize) -> PyResult<Vec<f64>> {
-        if !(0.5..=5.0).contains(&probe_radius) {
-            return Err(PyValueError::new_err(format!(
-                "probe_radius {probe_radius} A out of sane range [0.5, 5.0]"
-            )));
-        }
         Ok(self.engine.state.atom_sasa(probe_radius, n_sphere))
     }
 
@@ -1681,6 +1259,142 @@ impl PyEngine {
     fn mask_fraction(&self) -> f32 {
         self.force.mask.fraction()
     }
+
+    /// Pull-based open metrics reader: pass a list of `se.Metric` entities
+    /// and optional `se.MetricsOptions`. Only requested metrics are computed,
+    /// with zero Engine-side parameter restrictions.
+    #[pyo3(signature = (metrics, options = None))]
+    fn read_metrics(
+        &self,
+        metrics: Vec<PyMetric>,
+        options: Option<PyMetricsOptions>,
+    ) -> PyMetricsData {
+        let rust_metrics: Vec<Metric> = metrics.into_iter().map(PyMetric::to_rust).collect();
+        let rust_opts = options.map(|o| o.to_rust());
+        let data = self.engine.read_metrics(&rust_metrics, rust_opts.as_ref());
+        PyMetricsData::from_rust(data)
+    }
+
+    /// Enable optional trajectory recording (disabled by default).
+    /// Calling with no arguments enables in-memory recording every step.
+    #[pyo3(signature = (config = None))]
+    fn enable_trajectory(&mut self, config: Option<PyTrajectoryConfig>) {
+        let cfg = match config {
+            Some(c) => c.to_rust(),
+            None => TrajectoryConfig {
+                memory_every: Some(1),
+                ..Default::default()
+            },
+        };
+        self.engine.enable_trajectory(cfg);
+    }
+
+    /// Disable all automatic trajectory recording (in-memory and on-disk).
+    fn disable_trajectory(&mut self) {
+        self.engine.disable_trajectory();
+    }
+
+    /// Whether any automatic trajectory recording is currently enabled.
+    fn is_trajectory_enabled(&self) -> bool {
+        self.engine.is_trajectory_enabled()
+    }
+
+    /// Number of snapshots currently stored in memory.
+    fn snapshot_count(&self) -> usize {
+        self.engine.snapshot_count()
+    }
+
+    /// Clear all in-memory snapshots and any unflushed on-disk trajectory queues.
+    fn clear_snapshots(&mut self) {
+        self.engine.clear_snapshots();
+    }
+
+    /// Manually capture the current state as an in-memory snapshot.
+    #[pyo3(signature = (include_velocities = true, include_forces = false, include_energy = false))]
+    fn record_snapshot(
+        &mut self,
+        include_velocities: bool,
+        include_forces: bool,
+        include_energy: bool,
+    ) {
+        self.engine
+            .record_snapshot(include_velocities, include_forces, include_energy);
+    }
+
+    /// Flush any pending on-disk trajectory queues (DCD/TRR/XTC) to disk.
+    fn flush_trajectory(&mut self) {
+        self.engine.flush_trajectory();
+    }
+
+    /// Save all in-memory snapshots to `path` in the requested `TrajectoryFormat`.
+    /// Returns the number of frames written.
+    #[pyo3(signature = (path, format = PyTrajectoryFormat::Dcd, include_water = true))]
+    fn save_trajectory(
+        &self,
+        path: &str,
+        format: PyTrajectoryFormat,
+        include_water: bool,
+    ) -> PyResult<usize> {
+        self.engine
+            .save_trajectory(path, format.to_rust(), include_water)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// Save the current instantaneous state as a single-frame trajectory/structure file.
+    #[pyo3(signature = (path, format = PyTrajectoryFormat::Pdb, include_water = true))]
+    fn save_frame(
+        &self,
+        path: &str,
+        format: PyTrajectoryFormat,
+        include_water: bool,
+    ) -> PyResult<()> {
+        self.engine
+            .save_frame(path, format.to_rust(), include_water)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// Execute a single ChimeraX-style SPICE Engine Command line.
+    fn run_command<'py>(&mut self, py: Python<'py>, line: &str) -> PyResult<Bound<'py, PyDict>> {
+        let report = self
+            .command_session
+            .execute_line(&mut self.engine, line)
+            .map_err(PyValueError::new_err)?;
+        command_report_to_pydict(py, report)
+    }
+
+    /// Execute a multi-line `.secs` (SPICE Engine Command Script) string.
+    fn run_secs<'py>(&mut self, py: Python<'py>, script: &str) -> PyResult<Bound<'py, PyDict>> {
+        let reports = self
+            .command_session
+            .execute_secs(&mut self.engine, script)
+            .map_err(PyValueError::new_err)?;
+        command_report_to_pydict(py, crate::command::CommandReport::merge(reports))
+    }
+
+    /// Execute a `.secs` batch script file from disk.
+    fn run_secs_file<'py>(&mut self, py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDict>> {
+        let reports = self
+            .command_session
+            .execute_secs_file(&mut self.engine, std::path::Path::new(path))
+            .map_err(PyValueError::new_err)?;
+        command_report_to_pydict(py, crate::command::CommandReport::merge(reports))
+    }
+
+    /// Save the full engine physics state and command session to a binary `.ckpt` checkpoint.
+    fn save_state(&self, path: &str) -> PyResult<()> {
+        crate::checkpoint::save_checkpoint(path, &self.engine, Some(&self.command_session))
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Restore an `Engine` (including physics state and command session) from a `.ckpt` checkpoint.
+    #[staticmethod]
+    fn load_state(path: &str) -> PyResult<Self> {
+        let (engine, session) = crate::checkpoint::load_checkpoint(path)
+            .map_err(PyValueError::new_err)?;
+        let mut py_eng = Self::from_engine(engine);
+        py_eng.command_session = session.unwrap_or_default();
+        Ok(py_eng)
+    }
 }
 
 fn metrics_due(step_count: usize, metrics_every: usize) -> bool {
@@ -1703,8 +1417,126 @@ mod fast_step_tests {
         assert!(metrics_due(40, 20));
         assert!(!metrics_due(21, 20));
     }
-}
+    #[cfg(feature = "dock")]
+    #[pyo3(signature = (
+        ligand_path,
+        pocket_index=None,
+        center=None,
+        size=[20.0, 20.0, 20.0],
+        scoring="vina",
+        exhaustiveness=8,
+        num_poses=9,
+        seed=0,
+        vdw_scale=1.0,
+        gnina=false,
+        flex=false,
+        ifd=false,
+        export_dir=None,
+        export_stem=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn dock_ligand(
+        &mut self,
+        ligand_path: &str,
+        pocket_index: Option<usize>,
+        center: Option<[f64; 3]>,
+        size: [f64; 3],
+        scoring: &str,
+        exhaustiveness: usize,
+        num_poses: usize,
+        seed: u64,
+        vdw_scale: f64,
+        gnina: bool,
+        flex: bool,
+        ifd: bool,
+        export_dir: Option<&str>,
+        export_stem: Option<&str>,
+    ) -> PyResult<Vec<crate::dock::py_bindings::PyDockPose>> {
+        crate::dock::py_bindings::engine_dock_ligand(
+            &mut self.engine,
+            ligand_path,
+            pocket_index,
+            center,
+            size,
+            scoring,
+            exhaustiveness,
+            num_poses,
+            seed,
+            vdw_scale,
+            gnina,
+            flex,
+            ifd,
+            export_dir,
+            export_stem,
+        )
+    }
 
+    #[cfg(feature = "dock")]
+    #[pyo3(signature = (
+        ligand_cif,
+        ligand_chain=None,
+        num_rotations=70000,
+        max_clusters=50,
+        refine_steps=60,
+        active_rec_residues=None,
+        compute_sasa=true,
+        export_dir=None,
+        export_stem=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn dock_protein(
+        &self,
+        ligand_cif: &str,
+        ligand_chain: Option<&str>,
+        num_rotations: usize,
+        max_clusters: usize,
+        refine_steps: usize,
+        active_rec_residues: Option<Vec<usize>>,
+        compute_sasa: bool,
+        export_dir: Option<&str>,
+        export_stem: Option<&str>,
+    ) -> PyResult<Vec<crate::dock::py_bindings::PyPpiPose>> {
+        crate::dock::py_bindings::engine_dock_protein(
+            &self.engine,
+            ligand_cif,
+            ligand_chain,
+            num_rotations,
+            max_clusters,
+            refine_steps,
+            active_rec_residues,
+            compute_sasa,
+            export_dir,
+            export_stem,
+        )
+    }
+
+    /// Run a full alchemical decoupling leg for `mol_idx` and return TI, FEP, BAR, and MBAR results.
+    #[pyo3(signature = (mol_idx=0, lambdas=None, equil_steps=200, prod_steps=500, sample_interval=10, dt_ps=0.002, temp_k=298.15))]
+    pub fn run_alchemical_decoupling<'py>(
+        &mut self,
+        py: Python<'py>,
+        mol_idx: usize,
+        lambdas: Option<Vec<f64>>,
+        equil_steps: usize,
+        prod_steps: usize,
+        sample_interval: usize,
+        dt_ps: f32,
+        temp_k: f64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        super::alchemical::run_decoupling_dict(
+            self,
+            py,
+            mol_idx,
+            lambdas,
+            equil_steps,
+            prod_steps,
+            sample_interval,
+            dt_ps,
+            temp_k,
+        )
+    }
+
+}
 impl PyEngine {
     /// Shared construction tail for build / mutate_with_solvent_reuse.
     fn from_engine(engine: SpiceEngine) -> Self {
@@ -1719,6 +1551,7 @@ impl PyEngine {
             last_metrics_us: 0,
             coords_scratch: Vec::with_capacity(n_res),
             flat_coords_scratch: Vec::with_capacity(n_res * 3),
+            command_session: crate::command::CommandSession::default(),
         }
     }
 
@@ -1797,481 +1630,4 @@ impl PyEngine {
     fn topology(&self) -> &crate::topology::ProteinTopology {
         &self.engine.topology
     }
-}
-
-/// Apply a point mutation to a sequence and return the new sequence.
-#[pyfunction]
-fn mutate_sequence(seq: &str, position: usize, to: char) -> PyResult<String> {
-    crate::mutate::apply_mutations(seq, &[crate::mutate::Mutation::new(position, to)])
-        .map_err(PyValueError::new_err)
-}
-
-/// Validate that a sequence contains only standard amino acids.
-#[pyfunction]
-fn validate_sequence(seq: &str) -> PyResult<()> {
-    crate::mutate::validate_sequence(seq).map_err(PyValueError::new_err)
-}
-
-/// Shared scan pipeline: build each point's system under `grid`, run `n_steps`
-/// MD steps, report stability. Runs in parallel (one build per worker).
-fn scan_impl<'py>(
-    py: Python<'py>,
-    structure: &Bound<'py, PyStructure>,
-    grid: crate::domain::EnvGrid,
-    n_steps: usize,
-    equil_steps: usize,
-    repeats: usize,
-    relax_iters: Option<usize>,
-    tolerance: f32,
-    prune_crashed: bool,
-    anchor_temp: f32,
-    adaptive_repeats: bool,
-    trend_detector: bool,
-    trend_window: usize,
-    trend_z_threshold: f64,
-) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    let cfg = crate::domain::StabilityConfig {
-        n_steps,
-        equil_steps,
-        repeats,
-        relax_iters,
-        tolerance,
-        prune_crashed,
-        anchor_temp,
-        adaptive_repeats,
-        trend: crate::domain::TrendConfig {
-            enabled: trend_detector,
-            window: trend_window,
-            z_threshold: trend_z_threshold,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let opts = BuildOptions::default();
-    let structure = structure.borrow();
-    let pts = crate::domain::scan_stability(
-        &crate::engine::md_core::ComputationDevice::Cpu,
-        param_set(),
-        &structure.inner,
-        &grid,
-        &opts,
-        &cfg,
-    );
-    let mut out = Vec::with_capacity(pts.len());
-    for p in pts {
-        let d = PyDict::new(py);
-        d.set_item("temp", p.env.temp_k)?;
-        d.set_item("ph", p.env.ph)?;
-        d.set_item("pressure", p.env.pressure_bar)?;
-        d.set_item("ionic", p.env.ionic_strength_m)?;
-        d.set_item("mg", p.env.mg_cl2_m)?;
-        d.set_item("ca", p.env.ca_cl2_m)?;
-        d.set_item("sr", p.env.sr_cl2_m)?;
-        d.set_item("ba", p.env.ba_cl2_m)?;
-        d.set_item("stable", p.stable)?;
-        d.set_item("crashed", p.crashed)?;
-        d.set_item("build_failed", p.build_failed)?;
-        d.set_item("terminated_reason", p.terminated_reason.clone())?;
-        match &p.metrics {
-            Some(m) => {
-                d.set_item("m1", m.m1)?;
-                d.set_item("m2", m.m2)?;
-                d.set_item("m3", m.m3)?;
-                d.set_item("m4", m.m4)?;
-                d.set_item("m5", m.m5)?;
-                d.set_item("rg", m.rg)?;
-            }
-            None => {
-                for k in ["m1", "m2", "m3", "m4", "m5", "rg"] {
-                    d.set_item(k, f64::NAN)?;
-                }
-            }
-        }
-        out.push(d);
-    }
-    Ok(out)
-}
-
-/// Batch-scan the stability domain over an explicit (temp × ph) point grid.
-/// Each point builds the system, runs `n_steps` MD steps and reports whether the
-/// protein stayed folded. Runs in parallel (one build per worker).
-#[pyfunction]
-#[pyo3(signature = (
-    structure,
-    temps,
-    phs,
-    pressures = None,
-    ionics = None,
-    mg_molars = None,
-    ca_molars = None,
-    n_steps = 20,
-    equil_steps = 10,
-    repeats = 3,
-    relax_iters = None,
-    tolerance = 2.0,
-    prune_crashed = true,
-    anchor_temp = 310.0,
-    adaptive_repeats = true,
-    trend_detector = true,
-    trend_window = 100,
-    trend_z_threshold = 3.0
-))]
-fn scan_stability<'py>(
-    py: Python<'py>,
-    structure: &Bound<'py, PyStructure>,
-    temps: Vec<f32>,
-    phs: Vec<f32>,
-    pressures: Option<Vec<f32>>,
-    ionics: Option<Vec<f32>>,
-    mg_molars: Option<Vec<f32>>,
-    ca_molars: Option<Vec<f32>>,
-    n_steps: usize,
-    equil_steps: usize,
-    repeats: usize,
-    relax_iters: Option<usize>,
-    tolerance: f32,
-    prune_crashed: bool,
-    anchor_temp: f32,
-    adaptive_repeats: bool,
-    trend_detector: bool,
-    trend_window: usize,
-    trend_z_threshold: f64,
-) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    let grid = crate::domain::EnvGrid {
-        temps,
-        phs,
-        pressures: pressures.unwrap_or_else(|| vec![1.0]),
-        ionics: ionics.unwrap_or_else(|| vec![0.0]),
-        mg_molars: mg_molars.unwrap_or_else(|| vec![0.0]),
-        ca_molars: ca_molars.unwrap_or_else(|| vec![0.0]),
-    };
-    scan_impl(
-        py,
-        structure,
-        grid,
-        n_steps,
-        equil_steps,
-        repeats,
-        relax_iters,
-        tolerance,
-        prune_crashed,
-        anchor_temp,
-        adaptive_repeats,
-        trend_detector,
-        trend_window,
-        trend_z_threshold,
-    )
-}
-
-/// Batch-scan the stability domain over per-axis `(start, end, step)` ranges,
-/// so each SPICE dimension uses its own resolution — e.g. fine temperature
-/// steps (5 K) but coarse pH steps (1.0, since protonation is discrete).
-#[pyfunction]
-#[pyo3(signature = (
-    structure,
-    temp_range,
-    ph_range,
-    pressure_range = None,
-    ionic_range = None,
-    mg_range = None,
-    ca_range = None,
-    n_steps = 20,
-    equil_steps = 10,
-    repeats = 3,
-    relax_iters = None,
-    tolerance = 2.0,
-    prune_crashed = true,
-    anchor_temp = 310.0,
-    adaptive_repeats = true,
-    trend_detector = true,
-    trend_window = 100,
-    trend_z_threshold = 3.0
-))]
-fn scan_stability_ranges<'py>(
-    py: Python<'py>,
-    structure: &Bound<'py, PyStructure>,
-    temp_range: (f32, f32, f32),
-    ph_range: (f32, f32, f32),
-    pressure_range: Option<(f32, f32, f32)>,
-    ionic_range: Option<(f32, f32, f32)>,
-    mg_range: Option<(f32, f32, f32)>,
-    ca_range: Option<(f32, f32, f32)>,
-    n_steps: usize,
-    equil_steps: usize,
-    repeats: usize,
-    relax_iters: Option<usize>,
-    tolerance: f32,
-    prune_crashed: bool,
-    anchor_temp: f32,
-    adaptive_repeats: bool,
-    trend_detector: bool,
-    trend_window: usize,
-    trend_z_threshold: f64,
-) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    let grid = crate::domain::EnvGrid::from_ranges(
-        temp_range,
-        ph_range,
-        pressure_range,
-        ionic_range,
-        mg_range,
-        ca_range,
-    );
-    if grid.is_empty() {
-        return Ok(Vec::new());
-    }
-    scan_impl(
-        py,
-        structure,
-        grid,
-        n_steps,
-        equil_steps,
-        repeats,
-        relax_iters,
-        tolerance,
-        prune_crashed,
-        anchor_temp,
-        adaptive_repeats,
-        trend_detector,
-        trend_window,
-        trend_z_threshold,
-    )
-}
-
-/// Dict of an environment point.
-fn env_dict<'py>(py: Python<'py>, e: &EnvParams) -> Bound<'py, PyDict> {
-    let d = PyDict::new(py);
-    d.set_item("temp", e.temp_k).unwrap();
-    d.set_item("ph", e.ph).unwrap();
-    d.set_item("pressure", e.pressure_bar).unwrap();
-    d.set_item("ionic", e.ionic_strength_m).unwrap();
-    d.set_item("mg", e.mg_cl2_m).unwrap();
-    d.set_item("ca", e.ca_cl2_m).unwrap();
-    d.set_item("sr", e.sr_cl2_m).unwrap();
-    d.set_item("ba", e.ba_cl2_m).unwrap();
-    d.set_item("redox_reducing", e.redox_reducing).unwrap();
-    d.set_item("efield", Vec::from(e.efield)).unwrap();
-    d.set_item("efield_omega", e.efield_omega).unwrap();
-    d
-}
-
-/// Bidirectional stability-domain probe: from an (assumed stable) anchor
-/// environment, walk each axis outward in both + and − directions until the
-/// point is judged unstable, a build fails, or `max_steps` is reached. Each ray
-/// runs in parallel. Pass `step=None` to skip an axis.
-#[pyfunction]
-#[pyo3(signature = (
-    structure,
-    anchor_ph,
-    anchor_temp,
-    anchor_pressure = 1.0,
-    anchor_ionic = 0.0,
-    anchor_mg = 0.0,
-    anchor_ca = 0.0,
-    temp_step = Some(10.0),
-    temp_max = 10,
-    temp_precision = None,
-    ph_step = Some(0.5),
-    ph_max = 10,
-    ph_precision = None,
-    pressure_step = None,
-    pressure_max = 10,
-    pressure_precision = None,
-    ionic_step = None,
-    ionic_max = 10,
-    ionic_precision = None,
-    mg_step = None,
-    mg_max = 10,
-    ca_step = None,
-    ca_max = 10,
-    n_steps = 20,
-    equil_steps = 10,
-    repeats = 3,
-    relax_iters = None,
-    tolerance = 2.0
-))]
-fn scan_radial<'py>(
-    py: Python<'py>,
-    structure: &Bound<'py, PyStructure>,
-    anchor_ph: f32,
-    anchor_temp: f32,
-    anchor_pressure: f32,
-    anchor_ionic: f32,
-    anchor_mg: f32,
-    anchor_ca: f32,
-    temp_step: Option<f32>,
-    temp_max: usize,
-    temp_precision: Option<f32>,
-    ph_step: Option<f32>,
-    ph_max: usize,
-    ph_precision: Option<f32>,
-    pressure_step: Option<f32>,
-    pressure_max: usize,
-    pressure_precision: Option<f32>,
-    ionic_step: Option<f32>,
-    ionic_max: usize,
-    ionic_precision: Option<f32>,
-    mg_step: Option<f32>,
-    mg_max: usize,
-    ca_step: Option<f32>,
-    ca_max: usize,
-    n_steps: usize,
-    equil_steps: usize,
-    repeats: usize,
-    relax_iters: Option<usize>,
-    tolerance: f32,
-) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    use crate::domain::{Axis, AxisProbe, Direction};
-
-    let anchor = EnvParams::new(anchor_ph, anchor_temp, anchor_pressure, anchor_ionic)
-        .with_divalent(anchor_mg, anchor_ca, 0.0, 0.0);
-    let mut probes = Vec::new();
-    if let Some(ts) = temp_step {
-        probes.push(AxisProbe {
-            axis: Axis::Temp,
-            step: ts,
-            max_steps: temp_max,
-            precision: Some(temp_precision.unwrap_or(ts)),
-        });
-    }
-    if let Some(ps) = ph_step {
-        probes.push(AxisProbe {
-            axis: Axis::Ph,
-            step: ps,
-            max_steps: ph_max,
-            precision: Some(ph_precision.unwrap_or(ps)),
-        });
-    }
-    if let Some(s) = pressure_step {
-        probes.push(AxisProbe {
-            axis: Axis::Pressure,
-            step: s,
-            max_steps: pressure_max,
-            precision: Some(pressure_precision.unwrap_or(s)),
-        });
-    }
-    if let Some(s) = ionic_step {
-        probes.push(AxisProbe {
-            axis: Axis::Ionic,
-            step: s,
-            max_steps: ionic_max,
-            precision: Some(ionic_precision.unwrap_or(s)),
-        });
-    }
-    if let Some(s) = mg_step {
-        probes.push(AxisProbe {
-            axis: Axis::Mg,
-            step: s,
-            max_steps: mg_max,
-            precision: Some(s),
-        });
-    }
-    if let Some(s) = ca_step {
-        probes.push(AxisProbe {
-            axis: Axis::Ca,
-            step: s,
-            max_steps: ca_max,
-            precision: Some(s),
-        });
-    }
-    let cfg = crate::domain::StabilityConfig {
-        n_steps,
-        equil_steps,
-        repeats,
-        relax_iters,
-        tolerance,
-        ..Default::default()
-    };
-    let opts = BuildOptions::default();
-    let structure = structure.borrow();
-    let rays = crate::domain::scan_radial(
-        &crate::engine::md_core::ComputationDevice::Cpu,
-        param_set(),
-        &structure.inner,
-        anchor,
-        &probes,
-        &opts,
-        &cfg,
-    );
-
-    let mut out = Vec::with_capacity(rays.len());
-    for r in rays {
-        let d = PyDict::new(py);
-        d.set_item("axis", r.axis.name())?;
-        d.set_item(
-            "direction",
-            if r.direction == Direction::Positive {
-                "+"
-            } else {
-                "-"
-            },
-        )?;
-        d.set_item("anchor", env_dict(py, &r.anchor))?;
-        match r.boundary_stable() {
-            Some(p) => d.set_item("boundary_stable", env_dict(py, &p.env))?,
-            None => d.set_item("boundary_stable", py.None())?,
-        }
-        match r.first_unstable() {
-            Some(p) => d.set_item("first_unstable", env_dict(py, &p.env))?,
-            None => d.set_item("first_unstable", py.None())?,
-        }
-        d.set_item("n_stable", r.points.iter().filter(|p| p.stable).count())?;
-        d.set_item("n_probed", r.points.len())?;
-
-        let pts: Vec<Bound<'py, PyDict>> = r
-            .points
-            .iter()
-            .map(|p| {
-                let pd = PyDict::new(py);
-                pd.set_item("temp", p.env.temp_k).unwrap();
-                pd.set_item("ph", p.env.ph).unwrap();
-                pd.set_item("stable", p.stable).unwrap();
-                pd.set_item("crashed", p.crashed).unwrap();
-                pd.set_item("build_failed", p.build_failed).unwrap();
-                // v1.3.7: metric keys are ALWAYS present (NaN when no
-                // metrics were computed) — the scan_stability convention.
-                // Unguarded `p['m2']` readers (py_domain_grid.py) no longer
-                // hit KeyError on pruned/pre-crash points.
-                match &p.metrics {
-                    Some(m) => {
-                        pd.set_item("m1", m.m1).unwrap();
-                        pd.set_item("m2", m.m2).unwrap();
-                        pd.set_item("m3", m.m3).unwrap();
-                        pd.set_item("m4", m.m4).unwrap();
-                        pd.set_item("m5", m.m5).unwrap();
-                        pd.set_item("rg", m.rg).unwrap();
-                    }
-                    None => {
-                        let nan = f64::NAN;
-                        for k in ["m1", "m2", "m3", "m4", "m5", "rg"] {
-                            pd.set_item(k, nan).unwrap();
-                        }
-                    }
-                }
-                pd
-            })
-            .collect();
-        d.set_item("points", pts)?;
-        out.push(d);
-    }
-    Ok(out)
-}
-
-#[pyfunction]
-fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
-/// `spice_engine` Python module.
-#[pymodule]
-fn spice_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyStructure>()?;
-    m.add_class::<PyEnv>()?;
-    m.add_class::<PyEngine>()?;
-    m.add_function(wrap_pyfunction!(mutate_sequence, m)?)?;
-    m.add_function(wrap_pyfunction!(validate_sequence, m)?)?;
-    m.add_function(wrap_pyfunction!(scan_stability, m)?)?;
-    m.add_function(wrap_pyfunction!(scan_stability_ranges, m)?)?;
-    m.add_function(wrap_pyfunction!(scan_radial, m)?)?;
-    m.add_function(wrap_pyfunction!(version, m)?)?;
-    Ok(())
 }

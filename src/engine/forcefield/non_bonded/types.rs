@@ -431,7 +431,7 @@ pub(super) fn calc_force_cpu(
                 mut alch_dh_dl,
             ),
              p| {
-                let mut e_pair = 0.0f32;
+                let e_pair;
                 let mut dh_dl_pair = 0.0f32;
 
                 if p.water_full {

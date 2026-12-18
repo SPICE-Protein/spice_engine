@@ -1,0 +1,28 @@
+# SPICE Engine Command Script (.secs) 示例：溶菌酶 (2LYZ.cif) 短时平衡 + 采样 + 状态保存
+# 若想更快测试，可将下方 cif 替换为 web/mini.cif
+
+let cif data/test/2LYZ.cif
+let ckpt lyz_100.ckpt
+
+# 1. 载入结构并构建溶剂化体系
+open $cif ph=7.0 temp=310 pressure=0 ionic=0.15
+
+# 2. 配置 TUI 实时绘图与监控面板
+plot preset thermo
+plot add rg hbonds
+watch u tsol pressure rg hbonds clamped
+
+# 3. 升温平衡（100 步升温 + 50 步恒温）
+equilibrate ramp=100 hold=50 t_start=100 gamma=10
+
+# 4. 开启轨迹记录（内存每 10 步，XTC 每 25 步，仅溶质）
+traj on memory=10 xtc=25 prefix=lyz water=false
+
+# 5. 运行 100 步并测量关键指标
+run 100
+measure u tsol rg hbonds sasa
+status
+
+# 6. 导出当前帧 PDB 与完整解释器断点（.ckpt）
+save frame lyz_after_100.pdb format=pdb water=false
+save state $ckpt

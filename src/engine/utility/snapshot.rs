@@ -39,6 +39,17 @@ pub struct SnapshotHandlers {
     pub gromacs: OutputControl,
 }
 
+impl SnapshotHandlers {
+    /// Disable all automatic snapshot and trajectory recording (in-memory and on-disk).
+    pub fn none() -> Self {
+        Self {
+            memory: None,
+            dcd: None,
+            gromacs: OutputControl::default(),
+        }
+    }
+}
+
 impl Default for SnapshotHandlers {
     /// This uses GROMACS default for XTC, TRR velocity and force, and energy logging.
     fn default() -> Self {
@@ -574,7 +585,7 @@ fn hydrogen_bond_inner(
 /// (O–H0 and O–H1) and one acceptor (O). The returned `HydrogenBond` indices
 /// are tagged with `HBondAtomType` so callers can dispatch into either
 /// `MdState::atoms` or `MdState::water`.
-fn compute_h_bonds(
+pub(crate) fn compute_h_bonds(
     atoms: &[AtomDynamics],
     atom_posits: &[Vec3],
     adjacency_list: &[Vec<usize>],
@@ -831,7 +842,11 @@ impl MdState {
     /// Peridically offloads the in-memory snapshot queues for various file-handlers onto disk.
     /// Clear the queues. Appends to DCD and TRR files.
     fn handle_ss_file_writes(&mut self) {
-        if !self.step_count.is_multiple_of(TRAJ_FILE_SAVE_INTERVAL) {
+        let interval = self
+            .traj_flush_interval
+            .unwrap_or(TRAJ_FILE_SAVE_INTERVAL)
+            .max(1);
+        if !self.step_count.is_multiple_of(interval) {
             return;
         }
         self.flush_snapshot_queues();
@@ -842,21 +857,30 @@ impl MdState {
     /// (those accumulated since the most recent `TRAJ_FILE_SAVE_INTERVAL`
     /// write) are not lost.
     pub fn flush_snapshot_queues(&mut self) {
-        // On the first call, choose the lowest run index N for which no trajectory files
-        // exist yet, so that each fresh MD run writes to its own set of files (traj_N.*).
-        if self.run_index.is_none() {
-            let out = Path::new(TRAJ_OUT_PATH);
+        let out_dir = self
+            .traj_out_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new(TRAJ_OUT_PATH));
+
+        // On the first call (when no explicit prefix is configured), choose the lowest
+        // run index N for which no trajectory files exist yet, so that each fresh MD
+        // run writes to its own set of files (traj_N.*).
+        if self.traj_file_prefix.is_none() && self.run_index.is_none() {
             self.run_index = (0..).find(|&n| {
-                !out.join(format!("traj_{n}.dcd")).exists()
-                    && !out.join(format!("traj_{n}.trr")).exists()
-                    && !out.join(format!("traj_{n}.xtc")).exists()
+                !out_dir.join(format!("traj_{n}.dcd")).exists()
+                    && !out_dir.join(format!("traj_{n}.trr")).exists()
+                    && !out_dir.join(format!("traj_{n}.xtc")).exists()
             });
         }
 
-        let n = self.run_index.unwrap_or(0);
+        let stem = match &self.traj_file_prefix {
+            Some(p) if !p.is_empty() => p.clone(),
+            _ => format!("traj_{}", self.run_index.unwrap_or(0)),
+        };
+        let include_water = self.traj_include_water.unwrap_or(true);
 
-        if let Err(e) = fs::create_dir_all(TRAJ_OUT_PATH) {
-            eprintln!("Error creating output directory '{TRAJ_OUT_PATH}': {e:?}");
+        if let Err(e) = fs::create_dir_all(out_dir) {
+            eprintln!("Error creating output directory '{}': {e:?}", out_dir.display());
             return;
         }
 
@@ -864,12 +888,12 @@ impl MdState {
             let frames: Vec<_> = self
                 .snapshot_queue_for_dcd
                 .iter()
-                .map(|ss| ss.to_dcd(&self.cell, true))
+                .map(|ss| ss.to_dcd(&self.cell, include_water))
                 .collect();
 
             let dcd = DcdTrajectory { frames };
 
-            let path = Path::new(TRAJ_OUT_PATH).join(format!("traj_{n}.dcd"));
+            let path = out_dir.join(format!("{stem}.dcd"));
             if let Err(e) = dcd.save(&path) {
                 eprintln!("Error writing DCD: {e:?}");
             }
@@ -878,8 +902,8 @@ impl MdState {
         }
 
         if !self.snapshot_queue_for_trr.is_empty() {
-            let path = Path::new(TRAJ_OUT_PATH).join(format!("traj_{n}.trr"));
-            let frames = ss_to_gromacs_frames(&self.snapshot_queue_for_trr);
+            let path = out_dir.join(format!("{stem}.trr"));
+            let frames = ss_to_gromacs_frames_opts(&self.snapshot_queue_for_trr, include_water);
             if let Err(e) = write_trr(&path, &frames) {
                 eprintln!("Error writing TRR: {e:?}");
             }
@@ -894,16 +918,23 @@ impl MdState {
             let frames: Vec<_> = self
                 .snapshot_queue_for_xtc
                 .iter()
-                .map(|ss| ss.to_dcd(&self.cell, true))
+                .map(|ss| ss.to_dcd(&self.cell, include_water))
                 .collect();
 
-            let path = Path::new(TRAJ_OUT_PATH).join(format!("traj_{n}.xtc"));
+            let path = out_dir.join(format!("{stem}.xtc"));
             if let Err(e) = write_xtc(&path, &frames) {
                 eprintln!("Error writing XTC: {e:?}");
             }
 
             self.snapshot_queue_for_xtc.clear();
         }
+    }
+
+    /// Clear any pending (unflushed) on-disk trajectory queues in memory.
+    pub fn clear_snapshot_queues(&mut self) {
+        self.snapshot_queue_for_dcd.clear();
+        self.snapshot_queue_for_trr.clear();
+        self.snapshot_queue_for_xtc.clear();
     }
 }
 
@@ -988,6 +1019,10 @@ pub fn gromacs_frames_to_ss(out: &GromacsOutput) -> Vec<Snapshot> {
 /// - Water velocities (one COM velocity per molecule) are replicated to
 ///   all three sites (OW, HW1, HW2) when available.
 pub fn ss_to_gromacs_frames(ss: &[Snapshot]) -> Vec<GromacsFrame> {
+    ss_to_gromacs_frames_opts(ss, true)
+}
+
+pub fn ss_to_gromacs_frames_opts(ss: &[Snapshot], include_water: bool) -> Vec<GromacsFrame> {
     let to_nm = |p: &Vec3| -> lin_alg::f64::Vec3 {
         lin_alg::f64::Vec3 {
             x: p.x as f64 / 10.0,
@@ -1003,18 +1038,20 @@ pub fn ss_to_gromacs_frames(ss: &[Snapshot]) -> Vec<GromacsFrame> {
                 snap.atom_posits.iter().map(to_nm).collect();
 
             // Water sites: OW, HW1, HW2 per molecule (no MW virtual site).
-            let n_water = snap.water_o_posits.len();
-            for i in 0..n_water {
-                atom_posits.push(to_nm(&snap.water_o_posits[i]));
-                atom_posits.push(to_nm(&snap.water_h0_posits[i]));
-                atom_posits.push(to_nm(&snap.water_h1_posits[i]));
+            if include_water {
+                let n_water = snap.water_o_posits.len();
+                for i in 0..n_water {
+                    atom_posits.push(to_nm(&snap.water_o_posits[i]));
+                    atom_posits.push(to_nm(&snap.water_h0_posits[i]));
+                    atom_posits.push(to_nm(&snap.water_h1_posits[i]));
+                }
             }
 
             // Velocities: solute then water, all Å/ps → nm/ps.
             let atom_velocities = if let Some(vels) = &snap.atom_velocities {
                 let mut all_vels: Vec<lin_alg::f64::Vec3> = vels.iter().map(to_nm).collect();
 
-                if let Some(water_vels) = &snap.water_velocities {
+                if include_water && let Some(water_vels) = &snap.water_velocities {
                     for wv in water_vels {
                         let v = to_nm(wv);
                         all_vels.push(v); // OW

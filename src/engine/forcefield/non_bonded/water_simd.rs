@@ -28,7 +28,6 @@ thread_local! {
 /// offset; `6..9` H0−O; `9..12` H1−O; `12..15` charges of M, H0, H1 (O is
 /// neutral in OPC).
 pub(super) struct WaterSites {
-    n: usize,
     data: Vec<f32>,
 }
 
@@ -70,7 +69,7 @@ fn build_water_sites(water: &[WaterMolOpc]) -> WaterSites {
             row[13] = w.h0.partial_charge;
             row[14] = w.h1.partial_charge;
         });
-    WaterSites { n, data }
+    WaterSites { data }
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -160,16 +159,16 @@ fn coulomb8(
         valid[i] = r2.is_finite() && r2 >= 1.0e-12 && r2 < cutoff * cutoff;
     }
     sanitize_delta(&mut delta);
-    let dx = f32x8::new(delta.map(|v| v.x));
-    let dy = f32x8::new(delta.map(|v| v.y));
-    let dz = f32x8::new(delta.map(|v| v.z));
+    let dx = f32x8::from_array(delta.map(|v| v.x));
+    let dy = f32x8::from_array(delta.map(|v| v.y));
+    let dz = f32x8::from_array(delta.map(|v| v.z));
     let r2 = dx * dx + dy * dy + dz * dz;
     let inv = f32x8::splat(1.0) / r2.sqrt();
     let r = f32x8::splat(1.0) / inv;
     let ar = r * f32x8::splat(alpha);
     let e = (-(ar * ar)).exp();
     let erfc = erfc8(ar);
-    let q = f32x8::new(qprod);
+    let q = f32x8::from_array(qprod);
     let mag = q * (erfc * inv * inv + f32x8::splat(2.0 * alpha * 0.5641895835477563) * e * inv);
     let fx = (dx * inv * mag).to_array();
     let fy = (dy * inv * mag).to_array();
@@ -200,19 +199,19 @@ fn lj8(
         valid[i] = r2.is_finite() && r2 >= 1.0e-12 && r2 < cutoff * cutoff;
     }
     sanitize_delta(&mut delta);
-    let dx = f32x8::new(delta.map(|v| v.x));
-    let dy = f32x8::new(delta.map(|v| v.y));
-    let dz = f32x8::new(delta.map(|v| v.z));
+    let dx = f32x8::from_array(delta.map(|v| v.x));
+    let dy = f32x8::from_array(delta.map(|v| v.y));
+    let dz = f32x8::from_array(delta.map(|v| v.z));
     let r2 = dx * dx + dy * dy + dz * dz;
     let inv = f32x8::splat(1.0) / r2.sqrt();
-    let sr = f32x8::new(sigma) * inv;
+    let sr = f32x8::from_array(sigma) * inv;
     let sr2 = sr * sr;
     let sr6 = sr2 * sr2 * sr2;
     let sr12 = sr6 * sr6;
-    let ep = f32x8::new(epsilon);
+    let ep = f32x8::from_array(epsilon);
     // Fold 12-6-4 in before the cap (see scalar `force_e_lj_c4`); c4=0 lanes
     // are bitwise no-ops on finite values.
-    let c4v = f32x8::new(c4);
+    let c4v = f32x8::from_array(c4);
     let inv2 = inv * inv;
     let inv4 = inv2 * inv2;
     let mag = (f32x8::splat(24.0) * ep * (f32x8::splat(2.0) * sr12 - sr6) * inv

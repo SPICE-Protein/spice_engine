@@ -1,11 +1,22 @@
 [package]
 name = "spice_engine"
-version = "1.3.15"
+version = "1.4.0"
 edition = "2024"
+description = "All-atom molecular dynamics engine with Python, Rust, and WebAssembly frontends"
+license = "Apache-2.0"
+repository = "https://github.com/SPICE-Protein/spice_engine"
+readme = "README.md"
+keywords = ["molecular-dynamics", "simulation", "science", "bioinformatics", "docking"]
+categories = ["science", "simulation"]
 
 [lib]
 name = "spice_engine"
 crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "spice-engine"
+path = "src/bin/spice_engine/main.rs"
+required-features = ["tui"]
 
 [dependencies]
 libm = "0.2"
@@ -23,7 +34,7 @@ ewald = "0.1.16"
 lin_alg = { version = "1.4.3", features = ["encode", "random"] }
 na_seq = "0.3.15"
 rayon = "1.11.0"
-wide = "0.7.33"
+wide = "1.8"
 itertools = "0.14.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -37,6 +48,10 @@ candle-nn = { version = "0.9.1", optional = true }
 lazy_static = "1.5.0"
 pyo3 = { version = "0.29.2", optional = true, features = ["extension-module"] }
 numpy = { version = "0.29.0", optional = true }
+ratatui = { version = "0.30", optional = true }
+crossterm = { version = "0.28", optional = true }
+clap = { version = "4", optional = true, features = ["derive"] }
+mlua = { version = "0.10", optional = true, features = ["lua54", "vendored"] }
 
 # `rand::rng()` (OS entropy) pulls getrandom, which compile-errors on
 # wasm32-unknown-unknown without wasm_js glue we deliberately avoid. Native
@@ -74,7 +89,7 @@ bio_files = { git = "https://github.com/SPICE-Protein/bio_files.git" }
 # Native/dev default: full capability, bit-identical to 1.3.8 resolution.
 default = ["inference", "network", "heavy-forcefields"]
 # Build the Python extension (maturin passes `--features python`).
-python = ["dep:pyo3", "dep:numpy"]
+python = ["dep:pyo3", "dep:numpy", "dock"]
 # geostd small-molecule charge inference (candle GNN + 1.6 MB model).
 inference = ["dep:candle-core", "dep:candle-nn"]
 # Download-by-ID helpers (bio_apis direct use + bio_files' network chain).
@@ -89,6 +104,12 @@ web = []
 # exactly as before; OFF, their constructors return a clean "not compiled" error
 # instead of embedding the blobs. Golden/FF behavior is unchanged when ON.
 heavy-forcefields = []
+# Protein-small-molecule docking (Rust port of AutoDock Vina). Opt-in.
+dock = []
+# External Lua scoring scripts for PPI docking (`--score-lua`).
+lua-scoring = ["dep:mlua", "dock"]
+# Standalone interactive TUI (`spice-engine` binary, includes docking).
+tui = ["dep:ratatui", "dep:crossterm", "dep:clap", "dock"]
 
 # Deployment-focused release profile: fast + small binaries.
 # NOTE: keep the default unwind strategy — pyo3 relies on catch_unwind to turn
@@ -102,4 +123,7 @@ strip = "symbols"
 # Forks are git deps from the SPICE-Protein org — deploying anywhere just needs
 # this repo + SSH access to github.com:SPICE-Protein/* (or set HTTPS URLs + token
 # in CI). After changing a fork, run: cargo update -p dynamics -p ewald
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cuda", "encode", "vkfft", "cufft"))'] }
 

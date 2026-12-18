@@ -198,6 +198,7 @@ pub fn build_system(
         // larger forces). Our runs are short and the box is padded, so drift is
         // not a concern.
         recenter_sim_box: false,
+        snapshot_handlers: crate::engine::md_core::snapshot::SnapshotHandlers::none(),
         ..Default::default()
     };
 
@@ -325,6 +326,7 @@ pub fn build_mutant_by_solvent_reuse(
         solvent: crate::engine::md_core::Solvent::None,
         max_init_relaxation_iters: None, // No minimization here
         recenter_sim_box: false,
+        snapshot_handlers: crate::engine::md_core::snapshot::SnapshotHandlers::none(),
         ..Default::default()
     };
     cfg.overrides.skip_counterion_insertion = true;

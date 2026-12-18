@@ -175,14 +175,14 @@ fn std_simd_lanes_x86(
     if diffs.iter().all(|d| d.magnitude_squared() > max_cutoff_sq) {
         return [StdLaneOut::default(); 8];
     }
-    let dx = WideF32x8::new(diffs.map(|v| v.x));
-    let dy = WideF32x8::new(diffs.map(|v| v.y));
-    let dz = WideF32x8::new(diffs.map(|v| v.z));
+    let dx = WideF32x8::from_array(diffs.map(|v| v.x));
+    let dy = WideF32x8::from_array(diffs.map(|v| v.y));
+    let dz = WideF32x8::from_array(diffs.map(|v| v.z));
     // IEEE division (see erfc_approx_x8's ISA note): NOT `.recip()`.
     let inv_dist = WideF32x8::splat(1.0) / (dx * dx + dy * dy + dz * dz).sqrt();
-    let sigma = WideF32x8::new(sigmas);
-    let epsilon = WideF32x8::new(epsilons);
-    let c4 = WideF32x8::new(c4s);
+    let sigma = WideF32x8::from_array(sigmas);
+    let epsilon = WideF32x8::from_array(epsilons);
+    let c4 = WideF32x8::from_array(c4s);
     let sr = sigma * inv_dist;
     let sr2 = sr * sr;
     let sr6 = sr2 * sr2 * sr2;
@@ -195,7 +195,7 @@ fn std_simd_lanes_x86(
     let dist = WideF32x8::splat(1.0) / inv_dist;
     let alpha_r = dist * WideF32x8::splat(spme_alpha);
     let erfc = erfc_approx_x8(alpha_r);
-    let qprod = WideF32x8::new(q_products);
+    let qprod = WideF32x8::from_array(q_products);
     let exp_term = (-(alpha_r * alpha_r)).exp();
     let coul_energy = qprod * inv_dist * erfc;
     let coul_mag = qprod
@@ -280,14 +280,14 @@ fn std_simd_lanes_arm(
         tgt_idx[lane] = p.tgt;
         src_idx[lane] = p.src;
     }
-    let dx = WideF32x8::new(diffs.map(|v| v.x));
-    let dy = WideF32x8::new(diffs.map(|v| v.y));
-    let dz = WideF32x8::new(diffs.map(|v| v.z));
+    let dx = WideF32x8::from_array(diffs.map(|v| v.x));
+    let dy = WideF32x8::from_array(diffs.map(|v| v.y));
+    let dz = WideF32x8::from_array(diffs.map(|v| v.z));
     // IEEE division (see erfc_approx_x8's ISA note): NOT `.recip()`.
     let inv_dist = WideF32x8::splat(1.0) / (dx * dx + dy * dy + dz * dz).sqrt();
-    let sigma = WideF32x8::new(sigmas);
-    let epsilon = WideF32x8::new(epsilons);
-    let c4 = WideF32x8::new(c4s);
+    let sigma = WideF32x8::from_array(sigmas);
+    let epsilon = WideF32x8::from_array(epsilons);
+    let c4 = WideF32x8::from_array(c4s);
     let sr = sigma * inv_dist;
     let sr2 = sr * sr;
     let sr6 = sr2 * sr2 * sr2;
