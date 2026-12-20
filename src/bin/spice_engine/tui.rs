@@ -574,6 +574,7 @@ pub(super) fn init_worker_state_from_cli(cli: &Cli, tx: &Sender<WorkerMsg>) -> W
     state
 }
 
+#[cfg(unix)]
 pub(super) fn run_tui_with_redirect(
     cmd_tx: Sender<WorkerCmd>,
     msg_tx: Sender<WorkerMsg>,

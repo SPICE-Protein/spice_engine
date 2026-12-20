@@ -14,8 +14,11 @@ use std::thread;
 use clap::Parser;
 use spice_engine::command::{OpenArgs, split_semicolons};
 
-
-use tui::{init_worker_state_from_cli, run_tui_with_redirect};
+use tui::init_worker_state_from_cli;
+#[cfg(not(unix))]
+use tui::run_tui_loop;
+#[cfg(unix)]
+use tui::run_tui_with_redirect;
 use worker::{WorkerCmd, WorkerMsg, spawn_worker};
 
 #[derive(Parser, Debug)]
@@ -73,10 +76,12 @@ pub(crate) struct Cli {
     interactive: bool,
 }
 
-
 fn run_headless(cli: &Cli) -> Result<(), String> {
     if cli.script.is_none() && cli.cmd.is_none() {
-        return Err("--headless requires --script <file.secs> or --cmd <command> (or use --repl / -i)".into());
+        return Err(
+            "--headless requires --script <file.secs> or --cmd <command> (or use --repl / -i)"
+                .into(),
+        );
     }
     let (tx, rx) = mpsc::channel();
     let printer = thread::spawn(move || {
@@ -120,7 +125,10 @@ fn run_repl(cli: &Cli) -> Result<(), String> {
         }
     }
 
-    println!("SPICE Engine v{} interactive interpreter (type 'help' or 'quit').", env!("CARGO_PKG_VERSION"));
+    println!(
+        "SPICE Engine v{} interactive interpreter (type 'help' or 'quit').",
+        env!("CARGO_PKG_VERSION")
+    );
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     loop {
@@ -231,4 +239,3 @@ impl<W: io::Write> Drop for TuiTerminalGuard<W> {
         }
     }
 }
-

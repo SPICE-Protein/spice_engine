@@ -44,7 +44,7 @@ jobs:
             python: '3.13'
             interpreter: python3.13
             rustflags: '-C target-cpu=x86-64-v3'
-          - os: macos-14
+          - os: macos-15
             target: aarch64
             python: '3.12'
             interpreter: python3.12
@@ -107,12 +107,8 @@ jobs:
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
-            archive: tar.gz
-          - name: macos-x86_64
-            os: macos-13
-            target: x86_64-apple-darwin
             archive: tar.gz
           - name: windows-x86_64
             os: windows-latest
