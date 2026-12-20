@@ -829,7 +829,7 @@ impl MdState {
     ) -> Result<(Self, Vec<MolDynamics>), ParamError> {
         #[cfg(target_arch = "x86_64")]
         unsafe {
-            let mut mxcsr: u32;
+            let mut mxcsr: u32 = 0;
             std::arch::asm!("stmxcsr [{}]", in(reg) &mut mxcsr, options(nostack, preserves_flags));
             mxcsr |= (1 << 15) | (1 << 6); // FTZ + DAZ
             std::arch::asm!("ldmxcsr [{}]", in(reg) &mxcsr, options(nostack, preserves_flags));
