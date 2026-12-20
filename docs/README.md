@@ -1,6 +1,6 @@
 # spice_engine documentation
 
-`spice_engine` (v1.4.0) is a general-purpose all-atom molecular-dynamics engine — a Rust core that compiles to a PyO3 Python extension, an rlib for Rust consumers, and a WebAssembly module that runs PME MD in a browser tab.
+`spice_engine` (v1.4.1) is a general-purpose all-atom molecular-dynamics engine — a Rust core that compiles to a PyO3 Python extension, an rlib for Rust consumers, and a WebAssembly module that runs PME MD in a browser tab.
 
 ## Reading paths
 
@@ -11,6 +11,7 @@
 | **Docking user** | `docs/docking.md` (small-molecule & PPI workflows) |
 | **Custom scoring** | `docs/custom_scoring.md` (Lua API for docking scores) |
 | **Rust contributor** | Code comments + `tests/` integration tests |
+| **Release maintainer** | `docs/releasing.md` (tag workflow, wheels, TUI archives, checksums) |
 
 ## Pages
 
@@ -20,6 +21,8 @@
 | `docs/tui_and_secs.md` | **TUI & `.secs` reference**: CLI modes, keyboard shortcuts, all 40+ commands, metric names, example scripts |
 | `docs/docking.md` | **Molecular docking**: small-molecule docking with Vina/Vinardo/AD4.2, protein-protein blind/guided docking, GNINA CNN rescoring |
 | `docs/custom_scoring.md` | **Custom scoring**: Lua-based scoring functions for PPI docking, 20+ scoring features, export/import API |
+| `docs/web_demo.md` | **Browser build**: raw wasm ABI, loader contract, smoke tests, scalar/SIMD artifacts |
+| `docs/releasing.md` | **Release engineering**: tag-triggered Python packages, TUI archives, checksums, and preflight |
 
 ## Quick reference
 
@@ -52,5 +55,5 @@
 
 ## Version history
 
-- **v1.4.0** (current): Custom Lua scoring, refined documentation structure
+- **v1.4.1** (current): unbound receptor ensembles, adaptive PPI sampling, Lua scoring, tag-based releases, and refreshed documentation
 - **v1.3.x**: Stable release series (see CHANGELOG for details)

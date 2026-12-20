@@ -107,13 +107,7 @@ fn lk_pair_contrib(dg_free_i: f64, lam_i: f64, r_i: f64, vol_j: f64, r: f64) -> 
 }
 
 #[inline]
-fn atomic_pair_potential(
-    ca: AtomChemClass,
-    cb: AtomChemClass,
-    qa: f64,
-    qb: f64,
-    r: f64,
-) -> f64 {
+fn atomic_pair_potential(ca: AtomChemClass, cb: AtomChemClass, qa: f64, qb: f64, r: f64) -> f64 {
     if r >= 6.0 || r < 1.8 {
         return 0.0;
     }
@@ -255,5 +249,10 @@ pub fn eval_sota_interface(
         0.0
     };
 
-    SotaInterfaceScore { lk_desolv, pair_energy, unsat_polar, packing_density }
+    SotaInterfaceScore {
+        lk_desolv,
+        pair_energy,
+        unsat_polar,
+        packing_density,
+    }
 }

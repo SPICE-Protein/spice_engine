@@ -80,8 +80,8 @@ pub fn unix_ns() -> u64 {
     }
 }
 
-/// The JS-provided millisecond clock; supplied by the browser loader as
-/// `env.now_ms = () => performance.now()`.
+// The JS-provided millisecond clock; supplied by the browser loader as
+// `env.now_ms = () => performance.now()`.
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {

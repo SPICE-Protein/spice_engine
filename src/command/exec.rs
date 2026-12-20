@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::engine::{SpiceEngine, TrajectoryConfig, TrajectoryFormat};
+use crate::engine::{SpiceEngine, TrajectoryConfig};
 use crate::equilibrate::{EquilConfig, equilibrate};
-use crate::metrics::{Metric, MetricsData, MetricsOptions};
+use crate::metrics::{Metric, MetricsData};
 
 use super::alchemical::{execute_boresch, execute_fep};
 use super::dock::{execute_dock, execute_dock_ppi};
-use super::parse::{METRIC_CATALOG, expand_vars, metric_canonical_name, parse_command, split_semicolons};
+use super::parse::{
+    METRIC_CATALOG, expand_vars, metric_canonical_name, parse_command, split_semicolons,
+};
 use super::{CommandReport, CommandSession, EngineCommand, PlotAction};
 
 impl CommandSession {
@@ -23,7 +25,11 @@ impl CommandSession {
         out
     }
 
-    pub(super) fn report_with_logs(&self, engine: &SpiceEngine, logs: Vec<String>) -> CommandReport {
+    pub(super) fn report_with_logs(
+        &self,
+        engine: &SpiceEngine,
+        logs: Vec<String>,
+    ) -> CommandReport {
         CommandReport {
             logs,
             metrics: None,
@@ -50,26 +56,20 @@ impl CommandSession {
     ) -> Result<CommandReport, String> {
         match cmd {
             EngineCommand::Open(args) => {
-                let mut r = self.report_with_logs(
-                    engine,
-                    vec![format!("open requested: {}", args.path)],
-                );
+                let mut r =
+                    self.report_with_logs(engine, vec![format!("open requested: {}", args.path)]);
                 r.open_request = Some(args.clone());
                 Ok(r)
             }
             EngineCommand::OpenPdb(args) => {
-                let mut r = self.report_with_logs(
-                    engine,
-                    vec![format!("open_pdb requested: {}", args.path)],
-                );
+                let mut r = self
+                    .report_with_logs(engine, vec![format!("open_pdb requested: {}", args.path)]);
                 r.open_pdb_request = Some(args.clone());
                 Ok(r)
             }
             EngineCommand::Script { path } => {
-                let mut r = self.report_with_logs(
-                    engine,
-                    vec![format!("script requested: {path}")],
-                );
+                let mut r =
+                    self.report_with_logs(engine, vec![format!("script requested: {path}")]);
                 r.script_request = Some(path.clone());
                 Ok(r)
             }
@@ -240,13 +240,8 @@ impl CommandSession {
                             "plot preset: structure".to_string()
                         }
                         "all5" => {
-                            self.plot_metrics = vec![
-                                Metric::M1,
-                                Metric::M2,
-                                Metric::M3,
-                                Metric::M4,
-                                Metric::M5,
-                            ];
+                            self.plot_metrics =
+                                vec![Metric::M1, Metric::M2, Metric::M3, Metric::M4, Metric::M5];
                             "plot preset: all5 (M1..M5)".to_string()
                         }
                         other => {
@@ -261,10 +256,8 @@ impl CommandSession {
             EngineCommand::Watch(list) => {
                 self.watch_metrics = list.clone();
                 let names: Vec<_> = list.iter().map(|m| metric_canonical_name(*m)).collect();
-                Ok(self.report_with_logs(
-                    engine,
-                    vec![format!("watch panel: {}", names.join(", "))],
-                ))
+                Ok(self
+                    .report_with_logs(engine, vec![format!("watch panel: {}", names.join(", "))]))
             }
             EngineCommand::Measure(list) => {
                 let data = engine.read_metrics(list, Some(&self.metrics_options));
@@ -277,8 +270,7 @@ impl CommandSession {
                 Ok(r)
             }
             EngineCommand::Pockets(args) => {
-                let pockets =
-                    crate::pocket::calculate_engine_pockets(engine, args.grid_spacing);
+                let pockets = crate::pocket::calculate_engine_pockets(engine, args.grid_spacing);
                 let mut logs = Vec::new();
                 if pockets.is_empty() {
                     logs.push("no binding pockets detected".into());
@@ -360,7 +352,8 @@ impl CommandSession {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     engine.flush_trajectory();
-                    Ok(self.report_with_logs(engine, vec!["flushed trajectory queues to disk".into()]))
+                    Ok(self
+                        .report_with_logs(engine, vec!["flushed trajectory queues to disk".into()]))
                 }
             }
             EngineCommand::TrajClear => {
@@ -428,10 +421,8 @@ impl CommandSession {
                 }
             }
             EngineCommand::LoadState { path } => {
-                let mut r = self.report_with_logs(
-                    engine,
-                    vec![format!("load state requested: {path}")],
-                );
+                let mut r =
+                    self.report_with_logs(engine, vec![format!("load state requested: {path}")]);
                 r.load_state_request = Some(path.clone());
                 Ok(r)
             }
@@ -456,7 +447,11 @@ impl CommandSession {
                 let logs = vec![
                     format!(
                         "step={} t={:.3} ps dt={:.4} ps U={:.2} kcal/mol T_kin={:.2} K",
-                        s.step_count, s.time, engine.dt_ps, s.potential_energy, s.last_temperature_k
+                        s.step_count,
+                        s.time,
+                        engine.dt_ps,
+                        s.potential_energy,
+                        s.last_temperature_k
                     ),
                     format!(
                         "atoms={} waters={} residues={} box=[{:.2}, {:.2}, {:.2}] Å",
@@ -469,7 +464,11 @@ impl CommandSession {
                     ),
                     format!(
                         "traj={} snapshots={} restraints={} vars={}",
-                        if engine.is_trajectory_enabled() { "on" } else { "off" },
+                        if engine.is_trajectory_enabled() {
+                            "on"
+                        } else {
+                            "off"
+                        },
                         engine.snapshot_count(),
                         s.distance_restraints.len(),
                         self.vars.len()
@@ -511,8 +510,7 @@ impl CommandSession {
             let line_no = idx + 1;
             for part in split_semicolons(raw_line) {
                 let expanded = expand_vars(&part, &self.vars);
-                let cmd = parse_command(&expanded)
-                    .map_err(|e| format!("line {line_no}: {e}"))?;
+                let cmd = parse_command(&expanded).map_err(|e| format!("line {line_no}: {e}"))?;
                 let r = self
                     .execute(engine, &cmd)
                     .map_err(|e| format!("line {line_no}: {e}"))?;
@@ -539,7 +537,6 @@ impl CommandSession {
     }
 }
 
-
 pub fn format_metric_line(m: Metric, d: &MetricsData) -> String {
     let name = metric_canonical_name(m);
     let val = match m {
@@ -553,17 +550,20 @@ pub fn format_metric_line(m: Metric, d: &MetricsData) -> String {
         Metric::PotentialEnergyKj => d.potential_energy_kj.map(|v| format!("{v:.2} kJ/mol")),
         Metric::KineticEnergyKcal => d.kinetic_energy_kcal.map(|v| format!("{v:.2} kcal/mol")),
         Metric::TotalEnergyKcal => d.total_energy_kcal.map(|v| format!("{v:.2} kcal/mol")),
-        Metric::PotentialEnergyBondedKcal => {
-            d.potential_energy_bonded_kcal.map(|v| format!("{v:.2} kcal/mol"))
-        }
-        Metric::PotentialEnergyNonbondedKcal => {
-            d.potential_energy_nonbonded_kcal.map(|v| format!("{v:.2} kcal/mol"))
-        }
+        Metric::PotentialEnergyBondedKcal => d
+            .potential_energy_bonded_kcal
+            .map(|v| format!("{v:.2} kcal/mol")),
+        Metric::PotentialEnergyNonbondedKcal => d
+            .potential_energy_nonbonded_kcal
+            .map(|v| format!("{v:.2} kcal/mol")),
         Metric::PotentialEnergyBetweenMolsKcal => d
             .potential_energy_between_mols_kcal
             .as_ref()
             .map(|v| format!("{} pair terms", v.len())),
-        Metric::UHistoryKcal => d.u_history_kcal.as_ref().map(|v| format!("{} samples", v.len())),
+        Metric::UHistoryKcal => d
+            .u_history_kcal
+            .as_ref()
+            .map(|v| format!("{} samples", v.len())),
         Metric::DhDl => d.dh_dl.map(|v| format!("{v:.4}")),
         Metric::TemperatureK => d.temperature_k.map(|v| format!("{v:.2} K")),
         Metric::SoluteTemperatureK => d.solute_temperature_k.map(|v| format!("{v:.2} K")),
@@ -572,11 +572,15 @@ pub fn format_metric_line(m: Metric, d: &MetricsData) -> String {
         Metric::VirialComponents => d
             .virial_components
             .map(|(b, s, l, c)| format!("bonded={b:.1} short={s:.1} long={l:.1} constr={c:.1}")),
-        Metric::BoxExtent => d.box_extent.map(|e| format!("[{:.2}, {:.2}, {:.2}] Å", e[0], e[1], e[2])),
+        Metric::BoxExtent => d
+            .box_extent
+            .map(|e| format!("[{:.2}, {:.2}, {:.2}] Å", e[0], e[1], e[2])),
         Metric::BoxVolume => d.box_volume.map(|v| format!("{v:.1} Å³")),
         Metric::Density => d.density.map(|v| format!("{v:.4} amu/Å³")),
         Metric::NetChargeE => d.net_charge_e.map(|v| format!("{v:+.2} e")),
-        Metric::EffectiveIonicStrengthM => d.effective_ionic_strength_m.map(|v| format!("{v:.4} M")),
+        Metric::EffectiveIonicStrengthM => {
+            d.effective_ionic_strength_m.map(|v| format!("{v:.4} M"))
+        }
         Metric::RadiusOfGyration => d.radius_of_gyration.map(|v| format!("{v:.3} Å")),
         Metric::RefRadiusOfGyration => d.ref_radius_of_gyration.map(|v| format!("{v:.3} Å")),
         Metric::SecondaryStructureRefCount => {
@@ -589,20 +593,36 @@ pub fn format_metric_line(m: Metric, d: &MetricsData) -> String {
             d.surface_charged_residue_count.map(|v| format!("{v}"))
         }
         Metric::RmsfCa => d.rmsf_ca.map(|v| format!("{v:.3} Å")),
-        Metric::PerResidueRmsfCa => d.per_residue_rmsf_ca.as_ref().map(|v| format!("len={}", v.len())),
-        Metric::TimeAveragedCa => d.time_averaged_ca.as_ref().map(|v| format!("len={}", v.len())),
+        Metric::PerResidueRmsfCa => d
+            .per_residue_rmsf_ca
+            .as_ref()
+            .map(|v| format!("len={}", v.len())),
+        Metric::TimeAveragedCa => d
+            .time_averaged_ca
+            .as_ref()
+            .map(|v| format!("len={}", v.len())),
         Metric::CoordsCa => d.coords_ca.as_ref().map(|v| format!("len={}", v.len())),
         Metric::CoordsAll => d.coords_all.as_ref().map(|v| format!("len={}", v.len())),
-        Metric::VelocitiesAll => d.velocities_all.as_ref().map(|v| format!("len={}", v.len())),
+        Metric::VelocitiesAll => d
+            .velocities_all
+            .as_ref()
+            .map(|v| format!("len={}", v.len())),
         Metric::ForcesAll => d.forces_all.as_ref().map(|v| format!("len={}", v.len())),
-        Metric::PerResidueMaxForce => {
-            d.per_residue_max_force.as_ref().map(|v| format!("len={}", v.len()))
-        }
+        Metric::PerResidueMaxForce => d
+            .per_residue_max_force
+            .as_ref()
+            .map(|v| format!("len={}", v.len())),
         Metric::WaterCoords => d.water_coords.as_ref().map(|v| format!("len={}", v.len())),
-        Metric::WaterVelocities => d.water_velocities.as_ref().map(|v| format!("len={}", v.len())),
+        Metric::WaterVelocities => d
+            .water_velocities
+            .as_ref()
+            .map(|v| format!("len={}", v.len())),
         Metric::AtomSasa => d.atom_sasa.as_ref().map(|v| format!("len={}", v.len())),
         Metric::TotalSasa => d.total_sasa.map(|v| format!("{v:.2} Å²")),
-        Metric::HydrogenBonds => d.hydrogen_bonds.as_ref().map(|v| format!("{} H-bonds", v.len())),
+        Metric::HydrogenBonds => d
+            .hydrogen_bonds
+            .as_ref()
+            .map(|v| format!("{} H-bonds", v.len())),
         Metric::HydrogenBondCount => d.hydrogen_bond_count.map(|v| format!("{v}")),
         Metric::Pockets => d.pockets.as_ref().map(|v| {
             if v.is_empty() {
@@ -645,8 +665,8 @@ fn help_lines(topic: Option<&str>) -> Vec<String> {
         "  plot <add|remove|clear|window|preset> <Metric...|N|thermo|structure|all5>".into(),
         "  watch <Metric...> | measure <Metric...>".into(),
         "  pockets [spacing=1.0] [top=5]".into(),
-        "  dock <lig.pdbqt|sdf|mol2> [pocket=1 | center=x,y,z] [size=20|x,y,z] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=0] [vdw_scale=1.0] [gnina=false] [flex=false] [ifd=false] [out=poses.cif|poses.pdb] [export=dir]".into(),
-        "  dock_ppi <lig.cif> [chain=A] [rotations=70000] [clusters=50] [refine=60] [zoom=200] [active=1,2,3] [auto_route=true] [out=ppi.cif] [export=dir]".into(),
+        "  dock <lig.pdbqt|sdf|mol2> [pocket=1 | center=x,y,z] [size=20|x,y,z] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=0] [vdw_scale=1.0] [gnina=false] [flex=false] [ifd=false] [score_lua=script.lua] [dump=features.jsonl] [out=poses.cif|poses.pdb] [export=dir]".into(),
+        "  dock_ppi <lig.cif> [chain=A] [rotations=70000] [clusters=50] [refine=60] [zoom=200] [active=1,2,3] [auto_route=true] [rec_anm_modes=0] [max_conformers=8] [rec_anm_rmsd=1.5] [lig_anm_modes=0] [lig_anm_rmsd=1.0] [adaptive_sampling=true] [score_lua=script.lua] [dump=features.jsonl] [out=ppi.cif] [export=dir]".into(),
         "  ppi_router <show | reset | set key=val ...>".into(),
         "  fep [mode=decouple|restraint] [mol=0] [windows=12] [lambdas=0,0.5,1] [equil=200] [prod=500] [interval=10] [temp=298.15]".into(),
         "  boresch <auto [mol=0] | set r1,r2,r3,l1,l2,l3 | status | clear> [kr=10] [kang=10] [lambda=1.0] [temp=298.15]".into(),
@@ -712,4 +732,3 @@ fn execute_ppi_router(
         ),
     ])
 }
-

@@ -13,10 +13,9 @@ fn exports_mol_dock_mmcif_and_chimerax_roundtrip() {
         &std::fs::read_to_string("data/test/dock/1iep_receptor.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap())
+            .unwrap();
     let pose = Pose {
         conf: lig.initial_conf(),
         coords: lig.atoms[..lig.n_ligand].iter().map(|a| a.coords).collect(),
@@ -68,6 +67,8 @@ fn exports_ppi_dock_mmcif_and_chimerax_roundtrip() {
         clashes: 0,
         hotspot_score: 8.5,
         gbsa_pol: -4.2,
+        rank_score: -14.5,
+        interface_reorg_proxy: 0.0,
     };
 
     let tmp = std::env::temp_dir().join("spice_dock_export_ppi_test");

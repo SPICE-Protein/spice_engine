@@ -294,7 +294,11 @@ pub(crate) fn finish_mol_dock(
     vdw_scale=1.0,
     gnina=false,
     export_dir=None,
-    export_stem=None
+    export_stem=None,
+    score_lua=None,
+    pocket_volume=0.0,
+    pocket_druggability=0.0,
+    dump_features=None
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn dock_molecule(
@@ -310,6 +314,10 @@ pub fn dock_molecule(
     gnina: bool,
     export_dir: Option<&str>,
     export_stem: Option<&str>,
+    score_lua: Option<&str>,
+    pocket_volume: f64,
+    pocket_druggability: f64,
+    dump_features: Option<&str>,
 ) -> PyResult<Vec<PyDockPose>> {
     let rec = load_receptor_file(receptor_path)?;
     let lig = load_ligand_file(ligand_path)?;
@@ -319,6 +327,10 @@ pub fn dock_molecule(
     cfg.num_poses = num_poses.max(1);
     cfg.seed = seed;
     cfg.vdw_scale = vdw_scale;
+    cfg.pocket_volume = pocket_volume;
+    cfg.pocket_druggability = pocket_druggability;
+    cfg.custom_score_lua = score_lua.map(std::path::PathBuf::from);
+    cfg.dump_features = dump_features.map(std::path::PathBuf::from);
 
     let poses = dock(&rec, &lig, &cfg);
     let stem = export_stem.or_else(|| {
@@ -345,7 +357,15 @@ pub fn dock_molecule(
     active_lig_residues=None,
     compute_sasa=true,
     export_dir=None,
-    export_stem=None
+    export_stem=None,
+    score_lua=None,
+    dump_features=None,
+    rec_anm_modes=0,
+    max_conformers=8,
+    rec_anm_rmsd=1.5,
+    lig_anm_modes=0,
+    lig_anm_rmsd=1.0,
+    adaptive_sampling=true
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn dock_protein_protein(
@@ -364,6 +384,14 @@ pub fn dock_protein_protein(
     compute_sasa: bool,
     export_dir: Option<&str>,
     export_stem: Option<&str>,
+    score_lua: Option<&str>,
+    dump_features: Option<&str>,
+    rec_anm_modes: usize,
+    max_conformers: usize,
+    rec_anm_rmsd: f64,
+    lig_anm_modes: usize,
+    lig_anm_rmsd: f64,
+    adaptive_sampling: bool,
 ) -> PyResult<Vec<PyPpiPose>> {
     let r_cif = bio_files::MmCif::load(Path::new(receptor_cif)).map_err(py_io)?;
     let l_cif = bio_files::MmCif::load(Path::new(ligand_cif)).map_err(py_io)?;
@@ -384,6 +412,14 @@ pub fn dock_protein_protein(
     cfg.max_clusters = max_clusters.max(1);
     cfg.refine_steps = refine_steps;
     cfg.compute_sasa = compute_sasa;
+    cfg.custom_score_lua = score_lua.map(std::path::PathBuf::from);
+    cfg.dump_features = dump_features.map(std::path::PathBuf::from);
+    cfg.rec_anm_modes = rec_anm_modes;
+    cfg.max_conformers = max_conformers.max(1);
+    cfg.rec_anm_rmsd = rec_anm_rmsd.max(0.0);
+    cfg.lig_anm_modes = lig_anm_modes;
+    cfg.lig_anm_rmsd = lig_anm_rmsd.max(0.0);
+    cfg.adaptive_sampling.enabled = adaptive_sampling;
 
     let poses = run_ppi(&rec, &lig, &cfg);
     if let Some(dir) = export_dir {

@@ -1,18 +1,17 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
 
 use spice_engine::checkpoint::load_checkpoint;
-use spice_engine::command::{CommandReport, CommandSession, EngineCommand, OpenArgs, expand_vars, format_metric_line, parse_command, split_semicolons};
+use spice_engine::command::{
+    CommandReport, CommandSession, OpenArgs, expand_vars, split_semicolons,
+};
 use spice_engine::engine::SpiceEngine;
 use spice_engine::engine::md_core::params::FfParamSet;
-use spice_engine::metrics::{Metric, MetricsData, MetricsOptions};
+use spice_engine::metrics::Metric;
 
-use super::Cli;
 use super::loader::{
-    build_engine_from_input, build_engine_from_open, extract_metric_scalar, load_rcsb_to_input, make_snapshot,
+    build_engine_from_input, build_engine_from_open, load_rcsb_to_input, make_snapshot,
 };
 
 pub(super) enum WorkerCmd {
@@ -41,16 +40,19 @@ pub(super) enum EngineStatus {
 
 #[derive(Clone)]
 pub(super) struct UiSnapshot {
+    #[allow(dead_code)]
     pub(super) loaded: bool,
     pub(super) structure_name: String,
     pub(super) n_atoms: usize,
     pub(super) n_residues: usize,
     pub(super) step_count: usize,
     pub(super) time_ps: f64,
+    #[allow(dead_code)]
     pub(super) running: bool,
     pub(super) engine_status: EngineStatus,
     pub(super) traj_enabled: bool,
     pub(super) snapshot_count: usize,
+    #[allow(dead_code)]
     pub(super) crashed: Option<String>,
     pub(super) plot_metrics: Vec<Metric>,
     pub(super) watch_values: Vec<(String, String)>,
@@ -97,7 +99,10 @@ impl WorkerState {
 
     pub(super) fn handle_open(&mut self, args: &OpenArgs, tx: &Sender<WorkerMsg>) {
         let _ = tx.send(WorkerMsg::EngineStatus(EngineStatus::Building));
-        let _ = tx.send(WorkerMsg::Log(format!("building system from {}...", args.path)));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "building system from {}...",
+            args.path
+        )));
         let res = {
             if let Err(e) = self.ensure_params() {
                 Err(e)
@@ -150,7 +155,9 @@ impl WorkerState {
         let _ = tx.send(WorkerMsg::EngineStatus(EngineStatus::Downloading(
             pdb_id.clone(),
         )));
-        let _ = tx.send(WorkerMsg::Log(format!("downloading {pdb_id} from RCSB PDB...")));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "downloading {pdb_id} from RCSB PDB..."
+        )));
         let input = match load_rcsb_to_input(&pdb_id) {
             Ok(inp) => inp,
             Err(e) => {
@@ -160,7 +167,9 @@ impl WorkerState {
             }
         };
         let _ = tx.send(WorkerMsg::EngineStatus(EngineStatus::Building));
-        let _ = tx.send(WorkerMsg::Log(format!("building system from PDB {pdb_id}...")));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "building system from PDB {pdb_id}..."
+        )));
         let res = {
             if let Err(e) = self.ensure_params() {
                 Err(e)
@@ -201,7 +210,10 @@ impl WorkerState {
 
     pub(super) fn handle_load_state(&mut self, path: &Path, tx: &Sender<WorkerMsg>) {
         let _ = tx.send(WorkerMsg::EngineStatus(EngineStatus::Loading));
-        let _ = tx.send(WorkerMsg::Log(format!("loading state from {}...", path.display())));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "loading state from {}...",
+            path.display()
+        )));
         match load_checkpoint(path) {
             Ok((eng, sess_opt)) => {
                 let sess = sess_opt.unwrap_or_default();
@@ -246,7 +258,9 @@ impl WorkerState {
             if self.engine.is_some() {
                 self.running = !p;
             } else if !p {
-                let _ = tx.send(WorkerMsg::Log("ERROR: no structure loaded (use `open <cif>` or `open_pdb <id>` first)".into()));
+                let _ = tx.send(WorkerMsg::Log(
+                    "ERROR: no structure loaded (use `open <cif>` or `open_pdb <id>` first)".into(),
+                ));
             }
         }
         if let Some(open_args) = report.open_request {
@@ -322,7 +336,9 @@ impl WorkerState {
             }
             other => {
                 let Some(ref mut eng) = self.engine else {
-                    let prefix = line_no.map(|n| format!("ERROR line {n}")).unwrap_or_else(|| "ERROR".into());
+                    let prefix = line_no
+                        .map(|n| format!("ERROR line {n}"))
+                        .unwrap_or_else(|| "ERROR".into());
                     let _ = tx.send(WorkerMsg::Log(format!(
                         "{prefix}: no structure loaded (run `open <path.cif>`, `open_pdb <pdb_id>`, or `load state <path.ckpt>` first)"
                     )));
@@ -363,7 +379,9 @@ impl WorkerState {
                         Ok(quit)
                     }
                     Err(e) => {
-                        let prefix = line_no.map(|n| format!("ERROR line {n}")).unwrap_or_else(|| "ERROR".into());
+                        let prefix = line_no
+                            .map(|n| format!("ERROR line {n}"))
+                            .unwrap_or_else(|| "ERROR".into());
                         let _ = tx.send(WorkerMsg::Log(format!("{prefix}: {e}")));
                         let _ = tx.send(WorkerMsg::EngineStatus(self.current_status()));
                         Err(())
@@ -393,7 +411,10 @@ impl WorkerState {
     }
 
     pub(super) fn handle_secs_file(&mut self, path: &Path, tx: &Sender<WorkerMsg>) -> bool {
-        let _ = tx.send(WorkerMsg::Log(format!("running script {}...", path.display())));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "running script {}...",
+            path.display()
+        )));
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => {
@@ -422,12 +443,18 @@ impl WorkerState {
                 }
             }
         }
-        let _ = tx.send(WorkerMsg::Log(format!("finished script {}", path.display())));
+        let _ = tx.send(WorkerMsg::Log(format!(
+            "finished script {}",
+            path.display()
+        )));
         false
     }
 }
 
-pub(super) fn spawn_worker(rx: Receiver<WorkerCmd>, tx: Sender<WorkerMsg>) -> thread::JoinHandle<()> {
+pub(super) fn spawn_worker(
+    rx: Receiver<WorkerCmd>,
+    tx: Sender<WorkerMsg>,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut state = WorkerState {
             param_set: None,
@@ -539,4 +566,3 @@ pub(super) fn spawn_worker(rx: Receiver<WorkerCmd>, tx: Sender<WorkerMsg>) -> th
         }
     })
 }
-

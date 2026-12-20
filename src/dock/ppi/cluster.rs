@@ -37,6 +37,19 @@ pub fn cluster_hits(
     rmsd_radius: f64,
     max_clusters: usize,
 ) -> Vec<PpiCluster> {
+    cluster_with_reserve(lig, hits, rmsd_radius, max_clusters, 0, false)
+}
+
+/// Use the last `reserve` seats for high-scoring poses in translation regions
+/// not yet represented. Fall back to population if all regions are covered.
+pub(super) fn cluster_with_reserve(
+    lig: &PpiProtein,
+    hits: &[FftHit],
+    rmsd_radius: f64,
+    max_clusters: usize,
+    reserve: usize,
+    prefer_best_member: bool,
+) -> Vec<PpiCluster> {
     let m = hits.len();
     if m == 0 || max_clusters == 0 {
         return Vec::new();
@@ -69,7 +82,7 @@ pub fn cluster_hits(
         .collect();
 
     let mut active = vec![true; m];
-    let mut clusters = Vec::new();
+    let mut clusters: Vec<PpiCluster> = Vec::new();
     while clusters.len() < max_clusters {
         // Pick active hit with maximum active neighbor count (tie-break by highest FFT score).
         let mut best: Option<(usize, usize, f64)> = None; // (idx, count, fft_score)
@@ -87,18 +100,74 @@ pub fn cluster_hits(
                 best = Some((i, cnt, s));
             }
         }
+        // Prefer an unrepresented pose by ligand RMSD, not centroid distance. An elongated
+        // ligand can have nearly identical centroids while occupying a different basin.
+        if reserve > 0 && clusters.len() >= max_clusters.saturating_sub(reserve) {
+            // One rescue seat per coarse translation block. A global score-only
+            // choice still spends all reserve seats on the same interface basin.
+            const BLOCK_A: f64 = 12.0;
+            let block_key = |t: Vec3| -> [i64; 3] {
+                [
+                    (t[0] / BLOCK_A).floor() as i64,
+                    (t[1] / BLOCK_A).floor() as i64,
+                    (t[2] / BLOCK_A).floor() as i64,
+                ]
+            };
+            let covered = |i: usize| {
+                clusters.iter().any(|c| {
+                    let center_coords =
+                        transform_coords(&ref_pts, lig.centroid, c.center.q, c.center.translation);
+                    rmsd(&center_coords, &ca_coords[i]) <= rmsd_radius
+                })
+            };
+            let used_blocks: std::collections::HashSet<[i64; 3]> = clusters
+                .iter()
+                .map(|c| block_key(c.center.translation))
+                .collect();
+            let mut diverse: Option<usize> = None;
+            let mut diverse_score = f64::NEG_INFINITY;
+            for i in 0..m {
+                if !active[i] || covered(i) || used_blocks.contains(&block_key(hits[i].translation))
+                {
+                    continue;
+                }
+                if hits[i].fft_score > diverse_score {
+                    diverse = Some(i);
+                    diverse_score = hits[i].fft_score;
+                }
+            }
+            if let Some(i) = diverse {
+                if std::env::var_os("SPICE_PPI_TRACE_CLUSTERS").is_some() {
+                    eprintln!(
+                        "cluster reserve seat={} candidate_score={:.3} block={:?}",
+                        clusters.len(),
+                        hits[i].fft_score,
+                        block_key(hits[i].translation)
+                    );
+                }
+                best = Some((i, 0, hits[i].fft_score));
+            }
+        }
         let Some((ci, _, _)) = best else { break };
         active[ci] = false;
         let mut size = 1usize;
         let mut best_score = hits[ci].fft_score;
+        let mut best_idx = ci;
         for &j in &neighbors[ci] {
             if active[j] {
                 active[j] = false;
                 size += 1;
-                best_score = best_score.max(hits[j].fft_score);
+                if hits[j].fft_score > best_score {
+                    best_score = hits[j].fft_score;
+                    best_idx = j;
+                }
             }
         }
-        clusters.push(PpiCluster { center: hits[ci].clone(), size, best_member_score: best_score });
+        clusters.push(PpiCluster {
+            center: hits[if prefer_best_member { best_idx } else { ci }].clone(),
+            size,
+            best_member_score: best_score,
+        });
     }
     clusters
 }

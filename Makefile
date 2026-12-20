@@ -19,7 +19,7 @@ else
   DEV_RUSTFLAGS :=
 endif
 
-.PHONY: build check test install wheel clean web-check wasm wasm-simd web-smoke web-verify web-serve web-dist web-nightly web-apitest
+.PHONY: build check test install wheel clean release-check web-check wasm wasm-simd web-smoke web-verify web-serve web-dist web-nightly web-apitest
 
 ## Compile the native lib only (fast feedback, no Python bindings).
 build:
@@ -40,6 +40,11 @@ install:
 ## Build a distributable wheel into target/wheels.
 wheel:
 	RUSTFLAGS="$(DEV_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin build --release
+
+## Validate the same release surfaces used by CI.
+release-check:
+	cargo check --all-targets --features tui
+	RUSTFLAGS='--cfg getrandom_backend="unsupported"' cargo check --no-default-features --features web --target $(WASM_TARGET)
 
 ## Clean all build artifacts.
 clean:

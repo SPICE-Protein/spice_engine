@@ -30,6 +30,9 @@ function score(p, ctx)
                - 0.04 * p.interface_contacts
                - 1.20 * p.hotspot_score
                - 0.004 * sasa_eff
+               - 0.80 * p.interface_compactness
+               - 0.10 * p.polar_fraction
+               + 4.0 * p.clash_fraction
                + underburial
 
     -- Mild regime-specific refinements + SOTA packing / H-bond terms

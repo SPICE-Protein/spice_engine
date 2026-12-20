@@ -24,7 +24,6 @@ use std::collections::BTreeMap;
 use crate::engine::TrajectoryFormat;
 use crate::equilibrate::EquilConfig;
 use crate::metrics::{Metric, MetricsData, MetricsOptions};
-use crate::pocket::NativePocket;
 
 /// Arguments for `open <path.cif> [ph=...] [temp=...] [pressure=...] [ionic=...] [box_pad=...]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +151,10 @@ pub struct DockArgs {
     pub ifd: bool,
     pub out_path: Option<String>,
     pub export_dir: Option<String>,
+    pub score_lua: Option<String>,
+    pub dump_features: Option<String>,
+    pub pocket_volume: f64,
+    pub pocket_druggability: f64,
 }
 
 impl Default for DockArgs {
@@ -171,6 +174,10 @@ impl Default for DockArgs {
             ifd: false,
             out_path: None,
             export_dir: None,
+            score_lua: None,
+            dump_features: None,
+            pocket_volume: 0.0,
+            pocket_druggability: 0.0,
         }
     }
 }
@@ -187,6 +194,14 @@ pub struct DockPpiArgs {
     pub active_rec_residues: Vec<usize>,
     pub out_path: Option<String>,
     pub export_dir: Option<String>,
+    pub score_lua: Option<String>,
+    pub dump_features: Option<String>,
+    pub rec_anm_modes: usize,
+    pub max_conformers: usize,
+    pub rec_anm_rmsd: f64,
+    pub lig_anm_modes: usize,
+    pub lig_anm_rmsd: f64,
+    pub adaptive_sampling: bool,
     pub auto_route: bool,
 }
 
@@ -202,6 +217,14 @@ impl Default for DockPpiArgs {
             active_rec_residues: Vec::new(),
             out_path: None,
             export_dir: None,
+            score_lua: None,
+            dump_features: None,
+            rec_anm_modes: 0,
+            max_conformers: 8,
+            rec_anm_rmsd: 1.5,
+            lig_anm_modes: 0,
+            lig_anm_rmsd: 1.0,
+            adaptive_sampling: true,
             auto_route: true,
         }
     }
@@ -325,18 +348,38 @@ pub enum EngineCommand {
     Open(OpenArgs),
     OpenPdb(OpenArgs),
     Equilibrate(EquilArgs),
-    Run { steps: Option<usize> },
-    Step { count: usize },
+    Run {
+        steps: Option<usize>,
+    },
+    Step {
+        count: usize,
+    },
     Pause,
     Resume,
     ResetVelocities,
     ResetLabels,
-    SetTemp { temp_k: f32, solute_k: Option<f32> },
-    SetTimestep { dt_ps: f32 },
-    SetGamma { gamma: f32 },
-    SetPressure { pressure_bar: f32 },
-    SetIntegrator { mode: String },
-    RestraintAdd { i: usize, j: usize, r0: f32, k: f32 },
+    SetTemp {
+        temp_k: f32,
+        solute_k: Option<f32>,
+    },
+    SetTimestep {
+        dt_ps: f32,
+    },
+    SetGamma {
+        gamma: f32,
+    },
+    SetPressure {
+        pressure_bar: f32,
+    },
+    SetIntegrator {
+        mode: String,
+    },
+    RestraintAdd {
+        i: usize,
+        j: usize,
+        r0: f32,
+        k: f32,
+    },
     RestraintClear,
     Plot(PlotAction),
     Watch(Vec<Metric>),
@@ -351,18 +394,36 @@ pub enum EngineCommand {
     TrajOff,
     TrajFlush,
     TrajClear,
-    SaveTraj { path: String, format: TrajectoryFormat, include_water: bool },
-    SaveFrame { path: String, format: TrajectoryFormat, include_water: bool },
-    SaveState { path: String },
-    LoadState { path: String },
-    Let { name: String, value: String },
+    SaveTraj {
+        path: String,
+        format: TrajectoryFormat,
+        include_water: bool,
+    },
+    SaveFrame {
+        path: String,
+        format: TrajectoryFormat,
+        include_water: bool,
+    },
+    SaveState {
+        path: String,
+    },
+    LoadState {
+        path: String,
+    },
+    Let {
+        name: String,
+        value: String,
+    },
     Vars,
     Status,
-    Script { path: String },
-    Help { topic: Option<String> },
+    Script {
+        path: String,
+    },
+    Help {
+        topic: Option<String>,
+    },
     Quit,
 }
-
 
 pub struct CommandReport {
     pub logs: Vec<String>,

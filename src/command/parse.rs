@@ -14,15 +14,31 @@ pub(super) const METRIC_CATALOG: &[(Metric, &str, &[&str])] = &[
     (Metric::M3, "M3", &["m3"]),
     (Metric::M4, "M4", &["m4"]),
     (Metric::M5, "M5", &["m5"]),
-    (Metric::StabilityMargin, "StabilityMargin", &["margin", "stability"]),
+    (
+        Metric::StabilityMargin,
+        "StabilityMargin",
+        &["margin", "stability"],
+    ),
     (
         Metric::PotentialEnergyKcal,
         "PotentialEnergyKcal",
         &["u", "energy", "pe", "u_kcal"],
     ),
-    (Metric::PotentialEnergyKj, "PotentialEnergyKj", &["u_kj", "pe_kj"]),
-    (Metric::KineticEnergyKcal, "KineticEnergyKcal", &["ke", "ke_kcal"]),
-    (Metric::TotalEnergyKcal, "TotalEnergyKcal", &["etot", "total_energy"]),
+    (
+        Metric::PotentialEnergyKj,
+        "PotentialEnergyKj",
+        &["u_kj", "pe_kj"],
+    ),
+    (
+        Metric::KineticEnergyKcal,
+        "KineticEnergyKcal",
+        &["ke", "ke_kcal"],
+    ),
+    (
+        Metric::TotalEnergyKcal,
+        "TotalEnergyKcal",
+        &["etot", "total_energy"],
+    ),
     (
         Metric::PotentialEnergyBondedKcal,
         "PotentialEnergyBondedKcal",
@@ -40,10 +56,26 @@ pub(super) const METRIC_CATALOG: &[(Metric, &str, &[&str])] = &[
     ),
     (Metric::UHistoryKcal, "UHistoryKcal", &["u_history"]),
     (Metric::DhDl, "DhDl", &["dhdl", "dh_dl"]),
-    (Metric::TemperatureK, "TemperatureK", &["temp", "t", "t_kin"]),
-    (Metric::SoluteTemperatureK, "SoluteTemperatureK", &["tsol", "solute_t"]),
-    (Metric::WaterTemperatureK, "WaterTemperatureK", &["twat", "water_t"]),
-    (Metric::PressureBar, "PressureBar", &["pressure", "p", "p_bar"]),
+    (
+        Metric::TemperatureK,
+        "TemperatureK",
+        &["temp", "t", "t_kin"],
+    ),
+    (
+        Metric::SoluteTemperatureK,
+        "SoluteTemperatureK",
+        &["tsol", "solute_t"],
+    ),
+    (
+        Metric::WaterTemperatureK,
+        "WaterTemperatureK",
+        &["twat", "water_t"],
+    ),
+    (
+        Metric::PressureBar,
+        "PressureBar",
+        &["pressure", "p", "p_bar"],
+    ),
     (Metric::VirialComponents, "VirialComponents", &["virial"]),
     (Metric::BoxExtent, "BoxExtent", &["box", "extent"]),
     (Metric::BoxVolume, "BoxVolume", &["vol", "volume"]),
@@ -55,7 +87,11 @@ pub(super) const METRIC_CATALOG: &[(Metric, &str, &[&str])] = &[
         &["ionic", "i_eff"],
     ),
     (Metric::RadiusOfGyration, "RadiusOfGyration", &["rg"]),
-    (Metric::RefRadiusOfGyration, "RefRadiusOfGyration", &["rg_ref"]),
+    (
+        Metric::RefRadiusOfGyration,
+        "RefRadiusOfGyration",
+        &["rg_ref"],
+    ),
     (
         Metric::SecondaryStructureRefCount,
         "SecondaryStructureRefCount",
@@ -72,23 +108,43 @@ pub(super) const METRIC_CATALOG: &[(Metric, &str, &[&str])] = &[
         &["surface_charged"],
     ),
     (Metric::RmsfCa, "RmsfCa", &["rmsf"]),
-    (Metric::PerResidueRmsfCa, "PerResidueRmsfCa", &["per_res_rmsf"]),
-    (Metric::TimeAveragedCa, "TimeAveragedCa", &["pseudo_labels", "avg_ca"]),
+    (
+        Metric::PerResidueRmsfCa,
+        "PerResidueRmsfCa",
+        &["per_res_rmsf"],
+    ),
+    (
+        Metric::TimeAveragedCa,
+        "TimeAveragedCa",
+        &["pseudo_labels", "avg_ca"],
+    ),
     (Metric::CoordsCa, "CoordsCa", &["ca", "coords_ca"]),
     (Metric::CoordsAll, "CoordsAll", &["coords_all"]),
     (Metric::VelocitiesAll, "VelocitiesAll", &["vel_all"]),
     (Metric::ForcesAll, "ForcesAll", &["forces_all"]),
-    (Metric::PerResidueMaxForce, "PerResidueMaxForce", &["max_force"]),
+    (
+        Metric::PerResidueMaxForce,
+        "PerResidueMaxForce",
+        &["max_force"],
+    ),
     (Metric::WaterCoords, "WaterCoords", &["water_coords"]),
     (Metric::WaterVelocities, "WaterVelocities", &["water_vel"]),
     (Metric::AtomSasa, "AtomSasa", &["atom_sasa"]),
     (Metric::TotalSasa, "TotalSasa", &["sasa", "total_sasa"]),
     (Metric::HydrogenBonds, "HydrogenBonds", &["hbonds_detail"]),
-    (Metric::HydrogenBondCount, "HydrogenBondCount", &["hbonds", "hbond_count"]),
+    (
+        Metric::HydrogenBondCount,
+        "HydrogenBondCount",
+        &["hbonds", "hbond_count"],
+    ),
     (Metric::Pockets, "Pockets", &["pockets"]),
     (Metric::StepCount, "StepCount", &["step", "steps"]),
     (Metric::TimePs, "TimePs", &["time", "t_ps"]),
-    (Metric::LastClampedCount, "LastClampedCount", &["clamped", "n_clamped"]),
+    (
+        Metric::LastClampedCount,
+        "LastClampedCount",
+        &["clamped", "n_clamped"],
+    ),
     (Metric::LastClampedMag, "LastClampedMag", &["clamped_mag"]),
 ];
 
@@ -125,7 +181,6 @@ pub fn parse_format_name(name: &str) -> Option<TrajectoryFormat> {
         _ => None,
     }
 }
-
 
 /// Expand `$var` and `${var}` placeholders using `vars` (respecting single-quoted literals).
 pub fn expand_vars(line: &str, vars: &BTreeMap<String, String>) -> String {
@@ -405,12 +460,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                         out.friction_gamma = v.parse().map_err(|_| format!("bad gamma '{v}'"))?
                     }
                     "k_restraint" => {
-                        out.k_restraint =
-                            v.parse().map_err(|_| format!("bad k_restraint '{v}'"))?
+                        out.k_restraint = v.parse().map_err(|_| format!("bad k_restraint '{v}'"))?
                     }
-                    "restrain_h" | "restrain_hydrogens" => {
-                        out.restrain_hydrogens = parse_bool(v)?
-                    }
+                    "restrain_h" | "restrain_hydrogens" => out.restrain_hydrogens = parse_bool(v)?,
                     other => return Err(format!("unknown equilibrate option '{other}'")),
                 }
             }
@@ -451,7 +503,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
             match what.as_deref() {
                 None | Some("velocities") | Some("vel") => Ok(EngineCommand::ResetVelocities),
                 Some("labels") | Some("pseudo_labels") => Ok(EngineCommand::ResetLabels),
-                Some(other) => Err(format!("unknown reset target '{other}' (velocities | labels)")),
+                Some(other) => Err(format!(
+                    "unknown reset target '{other}' (velocities | labels)"
+                )),
             }
         }
 
@@ -468,12 +522,11 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     let mut solute_k = None;
                     for tok in &args[2..] {
                         if let Some((k, v)) = split_kv(tok) {
-                            if k.eq_ignore_ascii_case("solute") || k.eq_ignore_ascii_case("solute_k")
+                            if k.eq_ignore_ascii_case("solute")
+                                || k.eq_ignore_ascii_case("solute_k")
                             {
-                                solute_k = Some(
-                                    v.parse()
-                                        .map_err(|_| format!("bad solute_k '{v}'"))?,
-                                );
+                                solute_k =
+                                    Some(v.parse().map_err(|_| format!("bad solute_k '{v}'"))?);
                             } else {
                                 return Err(format!("unknown set temp option '{k}'"));
                             }
@@ -520,10 +573,18 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     if args.len() != 5 {
                         return Err("usage: restraint add <atom_i> <atom_j> <r0> <k>".into());
                     }
-                    let i = args[1].parse().map_err(|_| format!("bad atom_i '{}'", args[1]))?;
-                    let j = args[2].parse().map_err(|_| format!("bad atom_j '{}'", args[2]))?;
-                    let r0 = args[3].parse().map_err(|_| format!("bad r0 '{}'", args[3]))?;
-                    let k = args[4].parse().map_err(|_| format!("bad k '{}'", args[4]))?;
+                    let i = args[1]
+                        .parse()
+                        .map_err(|_| format!("bad atom_i '{}'", args[1]))?;
+                    let j = args[2]
+                        .parse()
+                        .map_err(|_| format!("bad atom_j '{}'", args[2]))?;
+                    let r0 = args[3]
+                        .parse()
+                        .map_err(|_| format!("bad r0 '{}'", args[3]))?;
+                    let k = args[4]
+                        .parse()
+                        .map_err(|_| format!("bad k '{}'", args[4]))?;
                     Ok(EngineCommand::RestraintAdd { i, j, r0, k })
                 }
                 other => Err(format!("unknown restraint subcommand '{other}'")),
@@ -538,9 +599,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 "add" => Ok(EngineCommand::Plot(PlotAction::Add(parse_metrics_list(
                     &args[1..],
                 )?))),
-                "remove" | "rm" => Ok(EngineCommand::Plot(PlotAction::Remove(
-                    parse_metrics_list(&args[1..])?,
-                ))),
+                "remove" | "rm" => Ok(EngineCommand::Plot(PlotAction::Remove(parse_metrics_list(
+                    &args[1..],
+                )?))),
                 "clear" => Ok(EngineCommand::Plot(PlotAction::Clear)),
                 "window" => {
                     let w: usize = args
@@ -576,8 +637,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     .ok_or_else(|| format!("pockets expects key=value, got '{tok}'"))?;
                 match k.to_ascii_lowercase().as_str() {
                     "spacing" | "grid_spacing" => {
-                        out.grid_spacing =
-                            v.parse().map_err(|_| format!("bad spacing '{v}'"))?
+                        out.grid_spacing = v.parse().map_err(|_| format!("bad spacing '{v}'"))?
                     }
                     "top" | "n" => out.top = v.parse().map_err(|_| format!("bad top '{v}'"))?,
                     other => return Err(format!("unknown pockets option '{other}'")),
@@ -587,7 +647,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         }
 
         "dock" => {
-            let usage = "usage: dock <lig.pdbqt|sdf|mol2> [pocket=1 | center=x,y,z] [size=20|x,y,z] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=0] [vdw_scale=1.0] [gnina=false] [flex=false] [ifd=false] [out=poses.cif|poses.pdb] [export=dir]";
+            let usage = "usage: dock <lig.pdbqt|sdf|mol2> [pocket=1 | center=x,y,z] [size=20|x,y,z] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=0] [vdw_scale=1.0] [gnina=false] [flex=false] [ifd=false] [out=poses.cif|poses.pdb] [export=dir] [score_lua=script.lua] [dump=features.jsonl]";
             if args.is_empty() {
                 return Err(usage.into());
             }
@@ -607,8 +667,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                             if v.contains(',') {
                                 out.size = Some(parse_vec3_f64(v, "size")?);
                             } else {
-                                let s: f64 =
-                                    v.parse().map_err(|_| format!("bad size '{v}'"))?;
+                                let s: f64 = v.parse().map_err(|_| format!("bad size '{v}'"))?;
                                 out.size = Some([s, s, s]);
                             }
                         }
@@ -617,8 +676,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                                 v.parse().map_err(|_| format!("bad exhaustiveness '{v}'"))?;
                         }
                         "poses" | "num_poses" => {
-                            out.num_poses =
-                                v.parse().map_err(|_| format!("bad poses '{v}'"))?;
+                            out.num_poses = v.parse().map_err(|_| format!("bad poses '{v}'"))?;
                         }
                         "scoring" | "score" => {
                             out.scoring = v.to_ascii_lowercase();
@@ -627,7 +685,8 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                             out.seed = v.parse().map_err(|_| format!("bad seed '{v}'"))?;
                         }
                         "vdw_scale" | "soft" => {
-                            out.vdw_scale = v.parse().map_err(|_| format!("bad vdw_scale '{v}'"))?;
+                            out.vdw_scale =
+                                v.parse().map_err(|_| format!("bad vdw_scale '{v}'"))?;
                         }
                         "gnina" => {
                             out.gnina = parse_bool(v)?;
@@ -643,6 +702,21 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                         }
                         "export" | "export_dir" => {
                             out.export_dir = Some(v.to_string());
+                        }
+                        "score_lua" | "score-lua" | "lua" => {
+                            out.score_lua = Some(v.to_string());
+                        }
+                        "dump" | "dump_features" | "features" => {
+                            out.dump_features = Some(v.to_string());
+                        }
+                        "pocket_volume" => {
+                            out.pocket_volume =
+                                v.parse().map_err(|_| format!("bad pocket_volume '{v}'"))?;
+                        }
+                        "pocket_druggability" | "druggability" => {
+                            out.pocket_druggability = v
+                                .parse()
+                                .map_err(|_| format!("bad pocket_druggability '{v}'"))?;
                         }
                         other => return Err(format!("unknown dock option '{other}'")),
                     }
@@ -660,7 +734,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         }
 
         "dock_ppi" => {
-            let usage = "usage: dock_ppi <lig.cif> [chain=A] [rotations=70000] [clusters=50] [refine=60] [zoom=200] [active=1,2,3] [out=ppi.cif]";
+            let usage = "usage: dock_ppi <lig.cif> [chain=A] [rotations=70000] [clusters=50] [refine=60] [zoom=200] [active=1,2,3] [rec_anm_modes=0] [max_conformers=8] [rec_anm_rmsd=1.5] [lig_anm_modes=0] [lig_anm_rmsd=1.0] [score_lua=script.lua] [dump=features.jsonl] [out=ppi.cif]";
             if args.is_empty() {
                 return Err(usage.into());
             }
@@ -671,13 +745,16 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     match k.to_ascii_lowercase().as_str() {
                         "chain" => out.chain = Some(v.to_string()),
                         "rotations" | "rots" => {
-                            out.num_rotations = v.parse().map_err(|_| format!("bad rotations '{v}'"))?;
+                            out.num_rotations =
+                                v.parse().map_err(|_| format!("bad rotations '{v}'"))?;
                         }
                         "clusters" | "max_clusters" => {
-                            out.max_clusters = v.parse().map_err(|_| format!("bad clusters '{v}'"))?;
+                            out.max_clusters =
+                                v.parse().map_err(|_| format!("bad clusters '{v}'"))?;
                         }
                         "refine" | "refine_steps" => {
-                            out.refine_steps = v.parse().map_err(|_| format!("bad refine '{v}'"))?;
+                            out.refine_steps =
+                                v.parse().map_err(|_| format!("bad refine '{v}'"))?;
                         }
                         "zoom" | "zoom_top_k" => {
                             out.zoom_top_k = v.parse().map_err(|_| format!("bad zoom '{v}'"))?;
@@ -687,13 +764,43 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                             for part in v.split(',') {
                                 let t = part.trim();
                                 if !t.is_empty() {
-                                    ids.push(t.parse::<usize>().map_err(|_| format!("bad residue '{t}'"))?);
+                                    ids.push(
+                                        t.parse::<usize>()
+                                            .map_err(|_| format!("bad residue '{t}'"))?,
+                                    );
                                 }
                             }
                             out.active_rec_residues = ids;
                         }
                         "out" | "out_path" => out.out_path = Some(v.to_string()),
                         "export" | "export_dir" => out.export_dir = Some(v.to_string()),
+                        "rec_anm_modes" | "rec_modes" => {
+                            out.rec_anm_modes =
+                                v.parse().map_err(|_| format!("bad rec_anm_modes '{v}'"))?;
+                        }
+                        "max_conformers" | "conformers" => {
+                            out.max_conformers =
+                                v.parse().map_err(|_| format!("bad max_conformers '{v}'"))?;
+                        }
+                        "rec_anm_rmsd" | "rec_rmsd" => {
+                            out.rec_anm_rmsd =
+                                v.parse().map_err(|_| format!("bad rec_anm_rmsd '{v}'"))?;
+                        }
+                        "lig_anm_modes" | "lig_modes" => {
+                            out.lig_anm_modes =
+                                v.parse().map_err(|_| format!("bad lig_anm_modes '{v}'"))?;
+                        }
+                        "lig_anm_rmsd" | "lig_rmsd" => {
+                            out.lig_anm_rmsd =
+                                v.parse().map_err(|_| format!("bad lig_anm_rmsd '{v}'"))?;
+                        }
+                        "adaptive_sampling" | "adaptive_fft" => {
+                            out.adaptive_sampling = parse_bool(v)?;
+                        }
+                        "score_lua" | "score-lua" | "lua" => out.score_lua = Some(v.to_string()),
+                        "dump" | "dump_features" | "features" => {
+                            out.dump_features = Some(v.to_string())
+                        }
                         "auto_route" => {
                             out.auto_route = parse_bool(v)?;
                         }
@@ -719,9 +826,8 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     match k.to_ascii_lowercase().as_str() {
                         "mode" => out.mode = v.to_ascii_lowercase(),
                         "mol" | "mol_idx" => {
-                            out.mol_idx = v
-                                .parse()
-                                .map_err(|_| format!("invalid mol '{v}' in fep"))?;
+                            out.mol_idx =
+                                v.parse().map_err(|_| format!("invalid mol '{v}' in fep"))?;
                         }
                         "windows" | "n" => {
                             out.windows = v
@@ -785,19 +891,29 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 if let Some((k, v)) = tok.split_once('=') {
                     match k.to_ascii_lowercase().as_str() {
                         "mol" | "mol_idx" => {
-                            mol_idx = v.parse().map_err(|_| format!("invalid mol '{v}' in boresch"))?;
+                            mol_idx = v
+                                .parse()
+                                .map_err(|_| format!("invalid mol '{v}' in boresch"))?;
                         }
                         "kr" | "k_r" => {
-                            k_r = v.parse().map_err(|_| format!("invalid kr '{v}' in boresch"))?;
+                            k_r = v
+                                .parse()
+                                .map_err(|_| format!("invalid kr '{v}' in boresch"))?;
                         }
                         "kang" | "k_ang" => {
-                            k_ang = v.parse().map_err(|_| format!("invalid kang '{v}' in boresch"))?;
+                            k_ang = v
+                                .parse()
+                                .map_err(|_| format!("invalid kang '{v}' in boresch"))?;
                         }
                         "lambda" | "rlam" => {
-                            lambda = v.parse().map_err(|_| format!("invalid lambda '{v}' in boresch"))?;
+                            lambda = v
+                                .parse()
+                                .map_err(|_| format!("invalid lambda '{v}' in boresch"))?;
                         }
                         "temp" | "temp_k" => {
-                            temp_k = v.parse().map_err(|_| format!("invalid temp '{v}' in boresch"))?;
+                            temp_k = v
+                                .parse()
+                                .map_err(|_| format!("invalid temp '{v}' in boresch"))?;
                         }
                         "anchors" => {
                             let parts: Vec<usize> = v
@@ -806,9 +922,13 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                                 .collect::<Result<Vec<_>, _>>()
                                 .map_err(|_| format!("invalid anchors '{v}' in boresch"))?;
                             if parts.len() != 6 {
-                                return Err("boresch anchors must have 6 comma-separated atom indices".into());
+                                return Err(
+                                    "boresch anchors must have 6 comma-separated atom indices"
+                                        .into(),
+                                );
                             }
-                            anchors_opt = Some([parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]]);
+                            anchors_opt =
+                                Some([parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]]);
                         }
                         other => return Err(format!("unknown boresch option '{other}'")),
                     }
@@ -819,9 +939,13 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                         .collect::<Result<Vec<_>, _>>()
                         .map_err(|_| format!("invalid anchors '{tok}' in boresch set"))?;
                     if parts.len() != 6 {
-                        return Err("boresch set requires 6 comma-separated atom indices r1,r2,r3,l1,l2,l3".into());
+                        return Err(
+                            "boresch set requires 6 comma-separated atom indices r1,r2,r3,l1,l2,l3"
+                                .into(),
+                        );
                     }
-                    anchors_opt = Some([parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]]);
+                    anchors_opt =
+                        Some([parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]]);
                 } else {
                     return Err(format!("unexpected positional arg '{tok}' in boresch"));
                 }
@@ -934,7 +1058,10 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
 
         "save" => {
             if args.len() < 2 {
-                return Err("usage: save <traj|frame|state> <path> [format=dcd|xtc|trr|pdb] [water=true]".into());
+                return Err(
+                    "usage: save <traj|frame|state> <path> [format=dcd|xtc|trr|pdb] [water=true]"
+                        .into(),
+                );
             }
             let kind = args[0].to_ascii_lowercase();
             let path = args[1].clone();
@@ -951,8 +1078,8 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
             };
             let mut include_water = true;
             for tok in &args[2..] {
-                let (k, v) = split_kv(tok)
-                    .ok_or_else(|| format!("save expects key=value, got '{tok}'"))?;
+                let (k, v) =
+                    split_kv(tok).ok_or_else(|| format!("save expects key=value, got '{tok}'"))?;
                 match k.to_ascii_lowercase().as_str() {
                     "format" | "fmt" => {
                         format = parse_format_name(v)
@@ -973,25 +1100,38 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                     format,
                     include_water,
                 }),
-                other => Err(format!("unknown save target '{other}' (traj | frame | state)")),
+                other => Err(format!(
+                    "unknown save target '{other}' (traj | frame | state)"
+                )),
             }
         }
 
         "load" => {
-            if args.len() == 2 && matches!(args[0].to_ascii_lowercase().as_str(), "state" | "ckpt" | "checkpoint") {
-                Ok(EngineCommand::LoadState { path: args[1].clone() })
-            } else if args.len() == 1 && !matches!(args[0].to_ascii_lowercase().as_str(), "state" | "ckpt" | "checkpoint") {
-                Ok(EngineCommand::LoadState { path: args[0].clone() })
+            if args.len() == 2
+                && matches!(
+                    args[0].to_ascii_lowercase().as_str(),
+                    "state" | "ckpt" | "checkpoint"
+                )
+            {
+                Ok(EngineCommand::LoadState {
+                    path: args[1].clone(),
+                })
+            } else if args.len() == 1
+                && !matches!(
+                    args[0].to_ascii_lowercase().as_str(),
+                    "state" | "ckpt" | "checkpoint"
+                )
+            {
+                Ok(EngineCommand::LoadState {
+                    path: args[0].clone(),
+                })
             } else {
                 Err("usage: load state <path.ckpt>".into())
             }
         }
 
         "restore" => {
-            let path = args
-                .first()
-                .ok_or("usage: restore <path.ckpt>")?
-                .clone();
+            let path = args.first().ok_or("usage: restore <path.ckpt>")?.clone();
             Ok(EngineCommand::LoadState { path })
         }
 
@@ -1000,8 +1140,8 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 return Err("usage: let <name> <value> (or let name=value)".into());
             }
             let (name, value) = if args.len() == 1 {
-                let (k, v) = split_kv(&args[0])
-                    .ok_or("usage: let <name> <value> (or let name=value)")?;
+                let (k, v) =
+                    split_kv(&args[0]).ok_or("usage: let <name> <value> (or let name=value)")?;
                 (k.to_string(), v.to_string())
             } else if let Some((k, v)) = split_kv(&args[0]) {
                 let mut val = v.to_string();
@@ -1016,7 +1156,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 (args[0].clone(), args[1..].join(" "))
             };
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Err(format!("invalid variable name '{name}' (use ASCII letters, digits, or _)"));
+                return Err(format!(
+                    "invalid variable name '{name}' (use ASCII letters, digits, or _)"
+                ));
             }
             Ok(EngineCommand::Let { name, value })
         }
@@ -1026,10 +1168,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         "status" | "info" => Ok(EngineCommand::Status),
 
         "script" | "source" => {
-            let path = args
-                .first()
-                .ok_or("usage: script <path.secs>")?
-                .clone();
+            let path = args.first().ok_or("usage: script <path.secs>")?.clone();
             Ok(EngineCommand::Script { path })
         }
 
@@ -1039,7 +1178,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
 
         "quit" | "exit" | "q" => Ok(EngineCommand::Quit),
 
-        other => Err(format!("unknown command '{other}' (type `help` for commands)")),
+        other => Err(format!(
+            "unknown command '{other}' (type `help` for commands)"
+        )),
     }
 }
 
@@ -1049,8 +1190,7 @@ pub fn parse_secs(script: &str) -> Result<Vec<(usize, EngineCommand)>, String> {
     for (idx, raw_line) in script.lines().enumerate() {
         let line_no = idx + 1;
         for part in split_semicolons(raw_line) {
-            let cmd = parse_command(&part)
-                .map_err(|e| format!("line {line_no}: {e}"))?;
+            let cmd = parse_command(&part).map_err(|e| format!("line {line_no}: {e}"))?;
             cmds.push((line_no, cmd));
         }
     }
@@ -1127,14 +1267,24 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect(),
-        "plot" if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) => {
+        "plot"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
             ["add", "remove", "clear", "window", "preset"]
                 .iter()
                 .map(|s| (*s).to_string())
-                .chain(METRIC_CATALOG.iter().map(|(_, name, _)| (*name).to_string()))
+                .chain(
+                    METRIC_CATALOG
+                        .iter()
+                        .map(|(_, name, _)| (*name).to_string()),
+                )
                 .collect()
         }
-        "plot" if parts.get(1).is_some_and(|s| s.eq_ignore_ascii_case("preset")) => {
+        "plot"
+            if parts
+                .get(1)
+                .is_some_and(|s| s.eq_ignore_ascii_case("preset")) =>
+        {
             ["thermo", "structure", "all5"]
                 .iter()
                 .map(|s| (*s).to_string())
@@ -1144,19 +1294,27 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             .iter()
             .map(|(_, name, _)| (*name).to_string())
             .collect(),
-        "set" if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) => {
+        "set"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
             ["temp", "dt", "gamma", "pressure", "integrator"]
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect()
         }
-        "set" if parts.get(1).is_some_and(|s| s.eq_ignore_ascii_case("integrator")) => {
+        "set"
+            if parts
+                .get(1)
+                .is_some_and(|s| s.eq_ignore_ascii_case("integrator")) =>
+        {
             ["langevin_middle", "langevin_strong", "nve"]
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect()
         }
-        "traj" if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) => {
+        "traj"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
             ["on", "off", "flush", "clear"]
                 .iter()
                 .map(|s| (*s).to_string())
@@ -1175,17 +1333,18 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect(),
-        "save" if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) => {
+        "save"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
             ["traj", "frame", "state"]
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect()
         }
-        "load" if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) => {
-            ["state"]
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect()
+        "load"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
+            ["state"].iter().map(|s| (*s).to_string()).collect()
         }
         "save" => [
             "format=dcd",
@@ -1201,10 +1360,7 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             .iter()
             .map(|s| (*s).to_string())
             .collect(),
-        "restraint" => ["add", "clear"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+        "restraint" => ["add", "clear"].iter().map(|s| (*s).to_string()).collect(),
         "pockets" => ["spacing=", "top="]
             .iter()
             .map(|s| (*s).to_string())
@@ -1225,6 +1381,8 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             "ifd=true",
             "out=",
             "export=",
+            "score_lua=",
+            "dump=",
         ]
         .iter()
         .map(|s| (*s).to_string())
@@ -1239,6 +1397,14 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             "auto_route=true",
             "out=",
             "export=",
+            "rec_anm_modes=",
+            "max_conformers=",
+            "rec_anm_rmsd=",
+            "lig_anm_modes=",
+            "lig_anm_rmsd=",
+            "adaptive_sampling=true",
+            "score_lua=",
+            "dump=",
         ]
         .iter()
         .map(|s| (*s).to_string())
@@ -1280,10 +1446,12 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect(),
-        "boresch" => ["auto", "set", "status", "clear", "mol=", "kr=", "kang=", "lambda=", "temp="]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+        "boresch" => [
+            "auto", "set", "status", "clear", "mol=", "kr=", "kang=", "lambda=", "temp=",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect(),
         _ => Vec::new(),
     };
 
@@ -1297,7 +1465,9 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::TrajectoryFormat;
-    use crate::command::{DockArgs, DockPpiArgs, EngineCommand, OpenArgs, PlotAction, PocketsArgs, TrajOnArgs};
+    use crate::command::{
+        DockArgs, DockPpiArgs, EngineCommand, PlotAction, PocketsArgs, TrajOnArgs,
+    };
 
     #[test]
     fn parses_chimerax_style_commands_and_aliases() {
@@ -1329,19 +1499,28 @@ mod tests {
         );
         assert_eq!(
             parse_command("save state run1.ckpt").unwrap(),
-            EngineCommand::SaveState { path: "run1.ckpt".into() }
+            EngineCommand::SaveState {
+                path: "run1.ckpt".into()
+            }
         );
         assert_eq!(
             parse_command("load state run1.ckpt").unwrap(),
-            EngineCommand::LoadState { path: "run1.ckpt".into() }
+            EngineCommand::LoadState {
+                path: "run1.ckpt".into()
+            }
         );
         assert_eq!(
             parse_command("restore run1.ckpt").unwrap(),
-            EngineCommand::LoadState { path: "run1.ckpt".into() }
+            EngineCommand::LoadState {
+                path: "run1.ckpt".into()
+            }
         );
         assert_eq!(
             parse_command("let steps 500").unwrap(),
-            EngineCommand::Let { name: "steps".into(), value: "500".into() }
+            EngineCommand::Let {
+                name: "steps".into(),
+                value: "500".into()
+            }
         );
         assert_eq!(parse_command("vars").unwrap(), EngineCommand::Vars);
         assert_eq!(parse_command("status").unwrap(), EngineCommand::Status);
@@ -1353,7 +1532,10 @@ mod tests {
         vars.insert("steps".into(), "250".into());
         vars.insert("out".into(), "run1.ckpt".into());
         assert_eq!(expand_vars("run $steps", &vars), "run 250");
-        assert_eq!(expand_vars("save state ${out}", &vars), "save state run1.ckpt");
+        assert_eq!(
+            expand_vars("save state ${out}", &vars),
+            "save state run1.ckpt"
+        );
         assert_eq!(expand_vars("let msg '$steps'", &vars), "let msg '$steps'");
     }
 
@@ -1373,7 +1555,9 @@ mod tests {
     #[test]
     fn completion_suggests_verbs_and_metrics() {
         assert!(complete_command("pl").contains(&"plot".to_string()));
-        assert!(complete_command("plot add Potential").contains(&"PotentialEnergyKcal".to_string()));
+        assert!(
+            complete_command("plot add Potential").contains(&"PotentialEnergyKcal".to_string())
+        );
         assert!(complete_command("save traj out.dcd ").contains(&"format=dcd".to_string()));
         assert!(complete_command("save st").contains(&"state".to_string()));
         assert!(complete_command("lo").contains(&"load".to_string()));
@@ -1425,7 +1609,10 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_command("dock lig.sdf pocket=1 gnina=true flex=true vdw_scale=0.7 export=out_dir").unwrap(),
+            parse_command(
+                "dock lig.sdf pocket=1 gnina=true flex=true vdw_scale=0.7 export=out_dir"
+            )
+            .unwrap(),
             EngineCommand::Dock(DockArgs {
                 ligand_path: "lig.sdf".into(),
                 pocket_index: Some(1),
@@ -1437,7 +1624,18 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_command("dock_ppi lig.cif chain=D rotations=10000 clusters=30 active=12,15 out=ppi.cif export=ppi_dir").unwrap(),
+            parse_command("dock lig.sdf score_lua=custom.lua dump=features.jsonl pocket_volume=900 pocket_druggability=0.8").unwrap(),
+            EngineCommand::Dock(DockArgs {
+                ligand_path: "lig.sdf".into(),
+                score_lua: Some("custom.lua".into()),
+                dump_features: Some("features.jsonl".into()),
+                pocket_volume: 900.0,
+                pocket_druggability: 0.8,
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            parse_command("dock_ppi lig.cif chain=D rotations=10000 clusters=30 active=12,15 rec_anm_modes=3 max_conformers=4 rec_anm_rmsd=1.8 lig_anm_modes=2 lig_anm_rmsd=1.2 out=ppi.cif export=ppi_dir score_lua=ppi.lua dump=ppi.jsonl").unwrap(),
             EngineCommand::DockPpi(DockPpiArgs {
                 ligand_path: "lig.cif".into(),
                 chain: Some("D".into()),
@@ -1446,11 +1644,19 @@ mod tests {
                 active_rec_residues: vec![12, 15],
                 out_path: Some("ppi.cif".into()),
                 export_dir: Some("ppi_dir".into()),
+                score_lua: Some("ppi.lua".into()),
+                dump_features: Some("ppi.jsonl".into()),
+                rec_anm_modes: 3,
+                max_conformers: 4,
+                rec_anm_rmsd: 1.8,
+                lig_anm_modes: 2,
+                lig_anm_rmsd: 1.2,
                 ..Default::default()
             })
         );
         assert_eq!(
-            parse_command("fep mode=restraint mol=1 lambdas=0.0,0.5,1.0 equil=100 prod=300").unwrap(),
+            parse_command("fep mode=restraint mol=1 lambdas=0.0,0.5,1.0 equil=100 prod=300")
+                .unwrap(),
             EngineCommand::Fep(FepArgs {
                 mode: "restraint".into(),
                 mol_idx: 1,

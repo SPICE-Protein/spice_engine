@@ -5,7 +5,7 @@
 //! iteration (with analytical 6 rigid-body zero modes projected out) to extract the
 //! lowest non-trivial vibrational modes in O(M) milliseconds.
 
-use super::super::math::{Vec3, cross, dist_sqr, dot, sub};
+use super::super::math::{Vec3, cross, dist_sqr, sub};
 use super::protein::PpiProtein;
 
 const ANM_CUTOFF: f64 = 15.0;
@@ -174,7 +174,11 @@ pub fn compute_anm_ca_modes(
         let mut next = Vec::with_capacity(k);
         for v in &basis {
             let hv = mat_vec_anm(&adj, &diag, v);
-            let mut w: Vec<f64> = v.iter().zip(&hv).map(|(&vi, &hvi)| lambda_max * vi - hvi).collect();
+            let mut w: Vec<f64> = v
+                .iter()
+                .zip(&hv)
+                .map(|(&vi, &hvi)| lambda_max * vi - hvi)
+                .collect();
             project_out(&u0, &mut w);
             project_out(&next, &mut w);
             if normalize_vec(&mut w) > 1e-10 {
@@ -204,6 +208,116 @@ pub fn compute_anm_ca_modes(
         .collect();
     modes_with_rq.sort_by(|a, b| a.0.total_cmp(&b.0));
     modes_with_rq.into_iter().map(|(_, d)| d).collect()
+}
+
+/// Generate interface-weighted ANM displacements and constrained pair combinations.
+/// `ca_weights` is one relevance weight per receptor Cα; high-weight modes are
+/// preferred even when they are not the globally lowest-frequency modes.
+pub fn generate_relevant_anm_atom_displacements(
+    prot: &PpiProtein,
+    n_modes: usize,
+    target_rmsd: f64,
+    ca_weights: &[f64],
+    max_conformers: usize,
+) -> Vec<Vec<Vec3>> {
+    if prot.ca_indices.len() < 12 || n_modes == 0 || max_conformers == 0 {
+        return Vec::new();
+    }
+    let ca_coords: Vec<Vec3> = prot.ca_indices.iter().map(|&i| prot.atoms[i].pos).collect();
+    let raw = compute_anm_ca_modes(
+        &ca_coords,
+        n_modes.saturating_mul(3).max(n_modes),
+        target_rmsd,
+    );
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let weights: Vec<f64> = (0..ca_coords.len())
+        .map(|i| ca_weights.get(i).copied().unwrap_or(1.0).max(0.05))
+        .collect();
+    let wsum = weights.iter().sum::<f64>().max(1.0);
+    let mut ranked: Vec<(f64, usize)> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, mode)| {
+            let relevance = mode
+                .iter()
+                .zip(&weights)
+                .map(|(d, &w)| w * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))
+                .sum::<f64>()
+                / wsum;
+            let global = mode
+                .iter()
+                .map(|d| d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+                .sum::<f64>();
+            let locality = (relevance / (global / ca_coords.len().max(1) as f64 + 1e-12)).min(4.0);
+            let frequency_prior = 1.0 / (1.0 + 0.18 * i as f64);
+            (locality * frequency_prior, i)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let selected: Vec<&Vec<Vec3>> = ranked
+        .iter()
+        .take(n_modes.min(raw.len()))
+        .map(|&(_, i)| &raw[i])
+        .collect();
+
+    let max_res = prot.atoms.iter().map(|a| a.residue_idx).max().unwrap_or(0);
+    let mut res_to_ca = vec![None; max_res + 1];
+    for (ca_k, &atom_i) in prot.ca_indices.iter().enumerate() {
+        res_to_ca[prot.atoms[atom_i].residue_idx] = Some(ca_k);
+    }
+    let map_mode = |mode: &[Vec3], scale: f64| -> Vec<Vec3> {
+        prot.atoms
+            .iter()
+            .map(|a| {
+                res_to_ca
+                    .get(a.residue_idx)
+                    .and_then(|x| *x)
+                    .map_or([0.0; 3], |k| {
+                        [mode[k][0] * scale, mode[k][1] * scale, mode[k][2] * scale]
+                    })
+            })
+            .collect()
+    };
+    let mut out = Vec::with_capacity(max_conformers);
+    for mode in &selected {
+        for sign in [1.0, -1.0] {
+            if out.len() >= max_conformers {
+                return out;
+            }
+            out.push(map_mode(mode, sign));
+        }
+    }
+    // Pair combinations model hinge + loop motion while renormalizing the global
+    // displacement so combinations do not silently exceed the requested RMSD.
+    for i in 0..selected.len().min(4) {
+        for j in (i + 1)..selected.len().min(4) {
+            for (si, sj) in [(1.0, 1.0), (1.0, -1.0)] {
+                if out.len() >= max_conformers {
+                    return out;
+                }
+                let mut ca_combo = vec![[0.0; 3]; ca_coords.len()];
+                for k in 0..ca_combo.len() {
+                    ca_combo[k] = [
+                        si * selected[i][k][0] + sj * selected[j][k][0],
+                        si * selected[i][k][1] + sj * selected[j][k][1],
+                        si * selected[i][k][2] + sj * selected[j][k][2],
+                    ];
+                }
+                let rms = (ca_combo
+                    .iter()
+                    .map(|d| d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+                    .sum::<f64>()
+                    / ca_combo.len().max(1) as f64)
+                    .sqrt();
+                if rms > 1e-9 {
+                    out.push(map_mode(&ca_combo, target_rmsd / rms));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Generate `±` ANM displacement vectors mapped to every heavy atom of `prot` via its residue's Cα.

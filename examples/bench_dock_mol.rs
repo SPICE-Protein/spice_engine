@@ -12,7 +12,9 @@ use spice_engine::dock::math::{Vec3, dist_sqr};
 use spice_engine::dock::*;
 
 fn heavy_rmsd(lig: &Ligand, a: &[Vec3], b: &[Vec3]) -> f64 {
-    let idxs: Vec<usize> = (0..lig.n_ligand).filter(|&i| !lig.atoms[i].is_hydrogen()).collect();
+    let idxs: Vec<usize> = (0..lig.n_ligand)
+        .filter(|&i| !lig.atoms[i].is_hydrogen())
+        .collect();
     if idxs.is_empty() {
         return 0.0;
     }
@@ -39,7 +41,8 @@ fn heavy_automorphisms(sdf: &Sdf, cap: usize) -> Vec<Vec<usize>> {
     }
     let mut adj = vec![Vec::new(); nh];
     for b in &sdf.bonds {
-        let (Some(&u), Some(&v)) = (sn_to_idx.get(&b.atom_0_sn), sn_to_idx.get(&b.atom_1_sn)) else {
+        let (Some(&u), Some(&v)) = (sn_to_idx.get(&b.atom_0_sn), sn_to_idx.get(&b.atom_1_sn))
+        else {
             continue;
         };
         let (hu, hv) = (full_to_heavy[u], full_to_heavy[v]);
@@ -144,6 +147,17 @@ fn sym_heavy_rmsd(heavy_ids: &[usize], autos: &[Vec<usize>], a: &[Vec3], b: &[Ve
 
 fn main() {
     let use_gnina = std::env::args().any(|a| a == "--gnina");
+    let args = std::env::args().collect::<Vec<_>>();
+    let mut score_lua: Option<std::path::PathBuf> = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--score-lua" && i + 1 < args.len() {
+            score_lua = Some(std::path::PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
     let base = PathBuf::from("build/bench/pb_data/astex_diverse_set");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&base)
         .expect("missing build/bench/pb_data/astex_diverse_set")
@@ -152,13 +166,27 @@ fn main() {
         .collect();
     dirs.sort();
 
+    let lua_label = score_lua
+        .as_ref()
+        .map(|p| format!(", lua={}", p.display()))
+        .unwrap_or_default();
     println!(
-        "=== Astex Diverse Set Benchmark (cofactors kept, sym-corrected RMSD, box=22³, ex=8/16, gnina={use_gnina}) ==="
+        "=== Astex Diverse Set Benchmark (cofactors kept, sym-corrected RMSD, box=22³, ex=8/16, gnina={use_gnina}{lua_label}) ==="
     );
     if use_gnina {
         println!(
             "{:<12} {:>4} {:>4} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
-            "Complex", "Hvy", "Tors", "Sym1", "Gnn1", "Cons1", "Sym5", "Sym9", "CNNp", "Dock(s)", "Gnn(s)"
+            "Complex",
+            "Hvy",
+            "Tors",
+            "Sym1",
+            "Gnn1",
+            "Cons1",
+            "Sym5",
+            "Sym9",
+            "CNNp",
+            "Dock(s)",
+            "Gnn(s)"
         );
     } else {
         println!(
@@ -215,6 +243,7 @@ fn main() {
         cfg.exhaustiveness = cfg.adaptive_exhaustiveness(&lig);
         cfg.num_poses = 9;
         cfg.seed = 0;
+        cfg.custom_score_lua = score_lua.clone();
 
         let t0 = Instant::now();
         let poses = dock(&rec, &lig, &cfg);
@@ -240,14 +269,23 @@ fn main() {
         evaluated += 1;
         sum_time += dt;
         sym1_rmsds.push(s1);
-        if raw1 < 2.0 { raw1_ok += 1; }
-        if s1 < 2.0 { sym1_ok += 1; }
-        if s5 < 2.0 { sym5_ok += 1; }
-        if s9 < 2.0 { sym9_ok += 1; }
+        if raw1 < 2.0 {
+            raw1_ok += 1;
+        }
+        if s1 < 2.0 {
+            sym1_ok += 1;
+        }
+        if s5 < 2.0 {
+            sym5_ok += 1;
+        }
+        if s9 < 2.0 {
+            sym9_ok += 1;
+        }
 
         if use_gnina {
             let tg = Instant::now();
-            let cons_rescored = rescore_poses_consensus(&rec, &lig, &poses).expect("gnina consensus");
+            let cons_rescored =
+                rescore_poses_consensus(&rec, &lig, &poses).expect("gnina consensus");
             let dt_g = tg.elapsed().as_secs_f64();
             let (cons_idx, cons_g, _cons_score) = cons_rescored[0];
             let (gnn_idx, gnn_g, _) = *cons_rescored
@@ -259,8 +297,12 @@ fn main() {
             sum_gnn_time += dt_g;
             gnn1_rmsds.push(g1);
             cons1_rmsds.push(c1);
-            if g1 < 2.0 { gnn1_ok += 1; }
-            if c1 < 2.0 { cons1_ok += 1; }
+            if g1 < 2.0 {
+                gnn1_ok += 1;
+            }
+            if c1 < 2.0 {
+                cons1_ok += 1;
+            }
             println!(
                 "{:<12} {:>4} {:>4} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.3} {:>7.2} {:>7.2}",
                 id,
@@ -296,22 +338,46 @@ fn main() {
         let median_s1 = sym1_rmsds[sym1_rmsds.len() / 2];
         let pct = |k: usize| 100.0 * (k as f64) / (evaluated as f64);
         println!("--- Summary (evaluated={evaluated}, skipped={skipped}) ---");
-        println!("Raw Top-1 RMSD < 2.0 Å : {raw1_ok}/{evaluated} ({:.1}%)", pct(raw1_ok));
-        println!("Sym Top-1 RMSD < 2.0 Å : {sym1_ok}/{evaluated} ({:.1}%)", pct(sym1_ok));
+        println!(
+            "Raw Top-1 RMSD < 2.0 Å : {raw1_ok}/{evaluated} ({:.1}%)",
+            pct(raw1_ok)
+        );
+        println!(
+            "Sym Top-1 RMSD < 2.0 Å : {sym1_ok}/{evaluated} ({:.1}%)",
+            pct(sym1_ok)
+        );
         if use_gnina {
             gnn1_rmsds.sort_by(|a, b| a.total_cmp(b));
             cons1_rmsds.sort_by(|a, b| a.total_cmp(b));
             let median_g1 = gnn1_rmsds[gnn1_rmsds.len() / 2];
             let median_c1 = cons1_rmsds[cons1_rmsds.len() / 2];
-            println!("GNINA Top-1 RMSD < 2.0 Å    : {gnn1_ok}/{evaluated} ({:.1}%)", pct(gnn1_ok));
-            println!("Consensus Top-1 RMSD < 2.0 Å: {cons1_ok}/{evaluated} ({:.1}%)", pct(cons1_ok));
+            println!(
+                "GNINA Top-1 RMSD < 2.0 Å    : {gnn1_ok}/{evaluated} ({:.1}%)",
+                pct(gnn1_ok)
+            );
+            println!(
+                "Consensus Top-1 RMSD < 2.0 Å: {cons1_ok}/{evaluated} ({:.1}%)",
+                pct(cons1_ok)
+            );
             println!("Median GNINA Top-1 RMSD     : {median_g1:.2} Å");
             println!("Median Consensus Top-1 RMSD : {median_c1:.2} Å");
-            println!("Mean GNINA rescore time     : {:.2} s/complex", sum_gnn_time / (evaluated as f64));
+            println!(
+                "Mean GNINA rescore time     : {:.2} s/complex",
+                sum_gnn_time / (evaluated as f64)
+            );
         }
-        println!("Sym Top-5 RMSD < 2.0 Å : {sym5_ok}/{evaluated} ({:.1}%)", pct(sym5_ok));
-        println!("Sym Top-9 RMSD < 2.0 Å : {sym9_ok}/{evaluated} ({:.1}%)", pct(sym9_ok));
+        println!(
+            "Sym Top-5 RMSD < 2.0 Å : {sym5_ok}/{evaluated} ({:.1}%)",
+            pct(sym5_ok)
+        );
+        println!(
+            "Sym Top-9 RMSD < 2.0 Å : {sym9_ok}/{evaluated} ({:.1}%)",
+            pct(sym9_ok)
+        );
         println!("Median Sym Top-1 RMSD  : {median_s1:.2} Å");
-        println!("Mean wall time         : {:.2} s/complex", sum_time / (evaluated as f64));
+        println!(
+            "Mean wall time         : {:.2} s/complex",
+            sum_time / (evaluated as f64)
+        );
     }
 }

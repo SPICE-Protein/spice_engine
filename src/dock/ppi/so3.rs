@@ -41,7 +41,12 @@ pub fn sample_so3(n: usize) -> Vec<Quat> {
             let big_r = (1.0 - t).max(0.0).sqrt();
             let alpha = d / PHI;
             let beta = d / PSI;
-            qnormalize([r * alpha.sin(), r * alpha.cos(), big_r * beta.sin(), big_r * beta.cos()])
+            qnormalize([
+                r * alpha.sin(),
+                r * alpha.cos(),
+                big_r * beta.sin(),
+                big_r * beta.cos(),
+            ])
         })
         .collect()
 }
@@ -56,7 +61,11 @@ pub fn local_so3_neighbors(q: Quat, delta_rad: f64) -> Vec<Quat> {
                 if ix == 0 && iy == 0 && iz == 0 {
                     continue;
                 }
-                let rot = [ix as f64 * delta_rad, iy as f64 * delta_rad, iz as f64 * delta_rad];
+                let rot = [
+                    ix as f64 * delta_rad,
+                    iy as f64 * delta_rad,
+                    iz as f64 * delta_rad,
+                ];
                 out.push(quat_increment(q, rot));
             }
         }

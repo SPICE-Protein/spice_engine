@@ -209,8 +209,14 @@ pub fn evaluate_dockq(
     }
     let irmsd = superposed_rmsd(&nat_iface, &pred_iface);
 
-    let dockq = (fnat + 1.0 / (1.0 + (irmsd / 1.5).powi(2)) + 1.0 / (1.0 + (lrmsd / 8.5).powi(2)))
-        / 3.0;
+    let dockq =
+        (fnat + 1.0 / (1.0 + (irmsd / 1.5).powi(2)) + 1.0 / (1.0 + (lrmsd / 8.5).powi(2))) / 3.0;
     let quality = CapriQuality::from_dockq(dockq);
-    DockQMetrics { fnat, irmsd, lrmsd, dockq, quality }
+    DockQMetrics {
+        fnat,
+        irmsd,
+        lrmsd,
+        dockq,
+        quality,
+    }
 }

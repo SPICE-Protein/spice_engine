@@ -13,6 +13,7 @@ use super::super::atom::{
 };
 use super::super::math::*;
 use super::super::scoring::{Precalc, ScoringKind, ad4_diel};
+use super::anm::generate_anm_atom_displacements;
 use super::pairwise::eval_mj_interface;
 use super::protein::{BackboneRole, PpiAtom, PpiProtein};
 use super::so3::transform_coords;
@@ -49,6 +50,11 @@ pub struct RefinedPpiPose {
     pub hotspot_score: f64,
     /// Exact GB-OBC2 polar binding free energy `ΔG_pol` (kcal/mol).
     pub gbsa_pol: f64,
+    /// Final external/custom ranking score when Lua rescoring was used; otherwise the
+    /// internal composite score is stored here.
+    pub rank_score: f64,
+    /// Local interface reorganization proxy from soft-to-hard refinement.
+    pub interface_reorg_proxy: f64,
 }
 
 /// Spatial hash of receptor heavy atoms for O(N_interface) pairwise energy & gradient evaluation.
@@ -68,7 +74,11 @@ impl RecBins {
         let lo = positions.iter().fold([f64::MAX; 3], |m, p| {
             [m[0].min(p[0]), m[1].min(p[1]), m[2].min(p[2])]
         });
-        let mut b = RecBins { cell, lo, map: HashMap::new() };
+        let mut b = RecBins {
+            cell,
+            lo,
+            map: HashMap::new(),
+        };
         for (i, &p) in positions.iter().enumerate() {
             b.map.entry(b.key(p)).or_default().push(i);
         }
@@ -139,6 +149,248 @@ fn dot6(a: &[f64; 6], b: &[f64; 6]) -> f64 {
     (0..6).map(|i| a[i] * b[i]).sum()
 }
 
+fn positive_anm_modes(prot: &PpiProtein, n_modes: usize, rmsd: f64) -> Vec<Vec<Vec3>> {
+    generate_anm_atom_displacements(prot, n_modes, rmsd)
+        .chunks(2)
+        .filter_map(|pair| pair.first().cloned())
+        .collect()
+}
+
+fn protein_with_modes(base: &PpiProtein, modes: &[Vec<Vec3>], amplitudes: &[f64]) -> PpiProtein {
+    let mut atoms = base.atoms.clone();
+    for (atom_i, atom) in atoms.iter_mut().enumerate() {
+        for (mode, &amplitude) in modes.iter().zip(amplitudes) {
+            atom.pos = add(atom.pos, scale(mode[atom_i], amplitude));
+        }
+    }
+    let mut out = PpiProtein::from_atoms(atoms).expect("ANM displacement preserves protein atoms");
+    out.interface_mask = base.interface_mask.clone();
+    out
+}
+
+fn eval_rigid_forces(
+    rec: &PpiProtein,
+    bins: &RecBins,
+    lig: &PpiProtein,
+    pre: &Precalc,
+    q: Quat,
+    t: Vec3,
+    grad: &mut [f64; 6],
+    rec_forces: &mut [Vec3],
+    lig_forces: &mut [Vec3],
+) -> f64 {
+    let rot = quat_to_mat(q);
+    let mut e = 0.0;
+    let mut force_sum = [0.0; 3];
+    let mut torque_sum = [0.0; 3];
+    rec_forces.fill([0.0; 3]);
+    lig_forces.fill([0.0; 3]);
+    for (li, la) in lig.atoms.iter().enumerate() {
+        let rel = mat_vec(&rot, sub(la.pos, lig.centroid));
+        let lp = add(rel, t);
+        let mut d = [0.0; 3];
+        bins.near(lp, |ri| {
+            let ra = &rec.atoms[ri];
+            let r_vec = sub(lp, ra.pos);
+            let r2 = dot(r_vec, r_vec);
+            if r2 < pre.cutoff_sqr && r2 > 1e-8 {
+                let (en, dor) = pre.table(la.xs, ra.xs).eval_deriv(r2);
+                e += en;
+                let pair_force = scale(r_vec, dor);
+                d = add(d, pair_force);
+                rec_forces[ri] = sub(rec_forces[ri], pair_force);
+            }
+        });
+        lig_forces[li] = d;
+        force_sum = add(force_sum, d);
+        torque_sum = add(torque_sum, cross(rel, d));
+    }
+    grad[0..3].copy_from_slice(&force_sum);
+    grad[3..6].copy_from_slice(&torque_sum);
+    e
+}
+
+/// Joint 6+K BFGS over rigid-body pose plus receptor and ligand ANM amplitudes.
+/// Amplitudes are bounded to [-1, 1], where 1.0 equals the configured ANM RMSD.
+pub fn refine_joint_6dof_modes(
+    rec: &PpiProtein,
+    lig: &PpiProtein,
+    pre: &Precalc,
+    q0: Quat,
+    t0: Vec3,
+    rec_modes: &[Vec<Vec3>],
+    lig_modes: &[Vec<Vec3>],
+    max_steps: usize,
+) -> (Quat, Vec3, Vec<f64>, Vec<f64>, f64) {
+    let dim = 6 + rec_modes.len() + lig_modes.len();
+    if dim == 6 {
+        let bins = RecBins::new(rec, 8.0);
+        let (q, t, e) = refine_rigid_6dof(rec, &bins, lig, pre, q0, t0, max_steps);
+        return (q, t, Vec::new(), Vec::new(), e);
+    }
+    let mut rec_amp = vec![0.0; rec_modes.len()];
+    let mut lig_amp = vec![0.0; lig_modes.len()];
+    let mut q = q0;
+    let mut t = t0;
+    let rot_scale = 1.0 / lig.max_radius.max(5.0);
+    let mut h = vec![0.0; dim * dim];
+    for i in 0..dim {
+        h[i * dim + i] = 1.0;
+    }
+
+    let evaluate = |q: Quat, t: Vec3, rec_amp: &[f64], lig_amp: &[f64], g: &mut [f64]| {
+        let rec_v = protein_with_modes(rec, rec_modes, rec_amp);
+        let lig_v = protein_with_modes(lig, lig_modes, lig_amp);
+        let bins = RecBins::new(&rec_v, 8.0);
+        let mut rigid_g = [0.0; 6];
+        let mut rec_forces = vec![[0.0; 3]; rec_v.atoms.len()];
+        let mut lig_forces = vec![[0.0; 3]; lig_v.atoms.len()];
+        let e = eval_rigid_forces(
+            &rec_v,
+            &bins,
+            &lig_v,
+            pre,
+            q,
+            t,
+            &mut rigid_g,
+            &mut rec_forces,
+            &mut lig_forces,
+        );
+        g[..6].copy_from_slice(&rigid_g);
+        // Harmonic restraint on receptor mode amplitudes. The interaction energy
+        // may favor a highly distorted unbound receptor; penalize that deformation
+        // so induced-fit remains local and physically plausible.
+        let rec_restraint = rec_amp.iter().map(|&a| 0.35 * a * a).sum::<f64>();
+        for (k, &a) in rec_amp.iter().enumerate() {
+            g[6 + k] += 0.70 * a;
+        }
+        let rot = quat_to_mat(q);
+        for (k, mode) in rec_modes.iter().enumerate() {
+            g[6 + k] = rec_forces.iter().zip(mode).map(|(f, v)| dot(*f, *v)).sum();
+        }
+        for (k, mode) in lig_modes.iter().enumerate() {
+            // The mode is defined in the ligand's local frame; transform its vector to world space.
+            g[6 + rec_modes.len() + k] = lig_forces
+                .iter()
+                .zip(mode)
+                .map(|(f, v)| dot(*f, mat_vec(&rot, *v)))
+                .sum();
+        }
+        e + rec_restraint
+    };
+
+    let mut g = vec![0.0; dim];
+    let mut f0 = evaluate(q, t, &rec_amp, &lig_amp, &mut g);
+    let (mut best_q, mut best_t, mut best_rec, mut best_lig, mut best_f) =
+        (q, t, rec_amp.clone(), lig_amp.clone(), f0);
+    for step in 0..max_steps {
+        if g.iter().map(|x| x * x).sum::<f64>().sqrt() < 1e-4 {
+            break;
+        }
+        let mut p = vec![0.0; dim];
+        for i in 0..dim {
+            p[i] = -(0..dim).map(|j| h[i * dim + j] * g[j]).sum::<f64>();
+        }
+        let pg: f64 = p.iter().zip(&g).map(|(a, b)| a * b).sum();
+        if pg >= 0.0 {
+            h.fill(0.0);
+            for i in 0..dim {
+                h[i * dim + i] = 1.0;
+                p[i] = -g[i];
+            }
+        }
+        let ptrans = p[..3].iter().map(|x| x * x).sum::<f64>().sqrt();
+        if ptrans > 1.5 {
+            for x in &mut p[..3] {
+                *x *= 1.5 / ptrans;
+            }
+        }
+        let mut alpha = 1.0;
+        let mut accepted = false;
+        let mut q_new = q;
+        let mut t_new = t;
+        let mut rec_new = rec_amp.clone();
+        let mut lig_new = lig_amp.clone();
+        let mut g_new = vec![0.0; dim];
+        let mut f1 = f0;
+        for _ in 0..10 {
+            t_new = [
+                t[0] + alpha * p[0],
+                t[1] + alpha * p[1],
+                t[2] + alpha * p[2],
+            ];
+            q_new = quat_increment(
+                q,
+                [
+                    alpha * p[3] * rot_scale,
+                    alpha * p[4] * rot_scale,
+                    alpha * p[5] * rot_scale,
+                ],
+            );
+            for k in 0..rec_modes.len() {
+                rec_new[k] = (rec_amp[k] + alpha * p[6 + k]).clamp(-1.0, 1.0);
+            }
+            for k in 0..lig_modes.len() {
+                lig_new[k] = (lig_amp[k] + alpha * p[6 + rec_modes.len() + k]).clamp(-1.0, 1.0);
+            }
+            f1 = evaluate(q_new, t_new, &rec_new, &lig_new, &mut g_new);
+            if f1 < f0 + 1e-4 * alpha * pg {
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+        let mut s = vec![0.0; dim];
+        s[0] = t_new[0] - t[0];
+        s[1] = t_new[1] - t[1];
+        s[2] = t_new[2] - t[2];
+        for k in 0..3 {
+            s[3 + k] = alpha * p[3 + k] * rot_scale;
+        }
+        for k in 0..rec_modes.len() {
+            s[6 + k] = rec_new[k] - rec_amp[k];
+        }
+        for k in 0..lig_modes.len() {
+            s[6 + rec_modes.len() + k] = lig_new[k] - lig_amp[k];
+        }
+        let y: Vec<f64> = g_new.iter().zip(&g).map(|(a, b)| a - b).collect();
+        let sy: f64 = s.iter().zip(&y).map(|(a, b)| a * b).sum();
+        if sy > 1e-8 {
+            let hy: Vec<f64> = (0..dim)
+                .map(|i| (0..dim).map(|j| h[i * dim + j] * y[j]).sum())
+                .collect();
+            let yhy: f64 = y.iter().zip(&hy).map(|(a, b)| a * b).sum();
+            let rho = 1.0 / sy;
+            for i in 0..dim {
+                for j in 0..dim {
+                    h[i * dim + j] +=
+                        (rho * rho * yhy + rho) * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                }
+            }
+        }
+        q = q_new;
+        t = t_new;
+        rec_amp.clone_from(&rec_new);
+        lig_amp.clone_from(&lig_new);
+        f0 = f1;
+        g = g_new;
+        if f0 < best_f {
+            best_f = f0;
+            best_q = q;
+            best_t = t;
+            best_rec = rec_amp.clone();
+            best_lig = lig_amp.clone();
+        }
+        if step + 1 == max_steps {
+            break;
+        }
+    }
+    (best_q, best_t, best_rec, best_lig, best_f)
+}
+
 /// 6-DOF BFGS rigid-body minimization (same line-search and inverse-Hessian update as Vina).
 pub fn refine_rigid_6dof(
     rec: &PpiProtein,
@@ -188,7 +440,11 @@ pub fn refine_rigid_6dof(
         let (mut q_new, mut t_new) = (q, t);
         let mut accepted = false;
         for _ in 0..10 {
-            t_new = [t[0] + alpha * p[0], t[1] + alpha * p[1], t[2] + alpha * p[2]];
+            t_new = [
+                t[0] + alpha * p[0],
+                t[1] + alpha * p[1],
+                t[2] + alpha * p[2],
+            ];
             let rv = [
                 alpha * p[3] * rot_scale,
                 alpha * p[4] * rot_scale,
@@ -241,13 +497,123 @@ pub fn refine_rigid_6dof(
             let rho = 1.0 / sy;
             for i in 0..6 {
                 for j in 0..6 {
-                    h[i][j] += (rho * rho * yhy + rho) * s[i] * s[j]
-                        - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                    h[i][j] +=
+                        (rho * rho * yhy + rho) * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
                 }
             }
         }
     }
     (best_q, best_t, best_f)
+}
+
+/// Refine a pose with low-frequency ligand ANM amplitudes as additional bounded coordinate
+/// directions around the rigid 6-DOF optimum. This is a conservative coordinate-descent
+/// approximation to a joint 6+K BFGS and preserves covalent geometry.
+pub fn refine_and_score_with_lig_anm(
+    rec: &PpiProtein,
+    bins: &RecBins,
+    lig: &PpiProtein,
+    pre: &Precalc,
+    q0: Quat,
+    t0: Vec3,
+    fft_score: f64,
+    cluster_size: usize,
+    refine_steps: usize,
+    calc_sasa: bool,
+    lig_anm_modes: usize,
+    lig_anm_rmsd: f64,
+) -> RefinedPpiPose {
+    if lig_anm_modes == 0 || lig_anm_rmsd <= 0.0 {
+        return refine_and_score(
+            rec,
+            bins,
+            lig,
+            pre,
+            q0,
+            t0,
+            fft_score,
+            cluster_size,
+            refine_steps,
+            calc_sasa,
+        );
+    }
+    let lig_modes = positive_anm_modes(lig, lig_anm_modes, lig_anm_rmsd);
+    if lig_modes.is_empty() {
+        return refine_and_score(
+            rec,
+            bins,
+            lig,
+            pre,
+            q0,
+            t0,
+            fft_score,
+            cluster_size,
+            refine_steps,
+            calc_sasa,
+        );
+    }
+    let (q, translation, _rec_amp, lig_amp, _) =
+        refine_joint_6dof_modes(rec, lig, pre, q0, t0, &[], &lig_modes, refine_steps);
+    let optimized_lig = protein_with_modes(lig, &lig_modes, &lig_amp);
+    refine_and_score(
+        rec,
+        bins,
+        &optimized_lig,
+        pre,
+        q,
+        translation,
+        fft_score,
+        cluster_size,
+        0,
+        calc_sasa,
+    )
+}
+
+/// Refine a docking pose against a bounded receptor ANM ensemble, then score it
+/// with the optimized receptor. This is the local induced-fit stage for unbound PPI.
+pub fn refine_and_score_with_receptor_modes(
+    rec: &PpiProtein,
+    lig: &PpiProtein,
+    pre: &Precalc,
+    q0: Quat,
+    t0: Vec3,
+    seed_score: f64,
+    cluster_size: usize,
+    rec_modes: &[Vec<Vec3>],
+    refine_steps: usize,
+    calc_sasa: bool,
+) -> RefinedPpiPose {
+    if rec_modes.is_empty() || refine_steps == 0 {
+        let bins = RecBins::new(rec, 8.0);
+        return refine_and_score(
+            rec,
+            &bins,
+            lig,
+            pre,
+            q0,
+            t0,
+            seed_score,
+            cluster_size,
+            refine_steps,
+            calc_sasa,
+        );
+    }
+    let (q, translation, rec_amp, _, _) =
+        refine_joint_6dof_modes(rec, lig, pre, q0, t0, rec_modes, &[], refine_steps);
+    let optimized_rec = protein_with_modes(rec, rec_modes, &rec_amp);
+    let bins = RecBins::new(&optimized_rec, 8.0);
+    refine_and_score(
+        &optimized_rec,
+        &bins,
+        lig,
+        pre,
+        q,
+        translation,
+        seed_score,
+        cluster_size,
+        0,
+        calc_sasa,
+    )
 }
 
 /// Compute buried SASA (Å²) via Shrake–Rupley (`crate::engine::analysis::atom_sasa`, probe 1.4 Å).
@@ -293,9 +659,15 @@ fn compute_buried_sasa(rec: &PpiProtein, lig: &PpiProtein, lig_coords: &[Vec3]) 
 
     const PROBE: f64 = 1.4;
     const N_SPHERE: usize = 64;
-    let s_rec: f64 = atom_sasa(&rec_pos, &rec_rad, extent, PROBE, N_SPHERE).into_iter().sum();
-    let s_lig: f64 = atom_sasa(&lig_pos, &lig_rad, extent, PROBE, N_SPHERE).into_iter().sum();
-    let s_cplx: f64 = atom_sasa(&both_pos, &both_rad, extent, PROBE, N_SPHERE).into_iter().sum();
+    let s_rec: f64 = atom_sasa(&rec_pos, &rec_rad, extent, PROBE, N_SPHERE)
+        .into_iter()
+        .sum();
+    let s_lig: f64 = atom_sasa(&lig_pos, &lig_rad, extent, PROBE, N_SPHERE)
+        .into_iter()
+        .sum();
+    let s_cplx: f64 = atom_sasa(&both_pos, &both_rad, extent, PROBE, N_SPHERE)
+        .into_iter()
+        .sum();
     (s_rec + s_lig - s_cplx).max(0.0)
 }
 
@@ -303,12 +675,12 @@ fn compute_buried_sasa(rec: &PpiProtein, lig: &PpiProtein, lig_coords: &[Vec3]) 
 /// 0: hydrophobic C (`XS_C_H`), 1: polar C (`XS_C_P`), 2: neutral N/O,
 /// 3: positive N (`charge > 0.15`), 4: negative O (`charge < -0.15`), 5: S / other.
 pub(crate) const ACE_MATRIX: [[f64; 6]; 6] = [
-    [-0.18, -0.05,  0.14,  0.22,  0.22, -0.12], // 0: C_H
-    [-0.05, -0.02,  0.04,  0.08,  0.08, -0.04], // 1: C_P
-    [ 0.14,  0.04, -0.08, -0.10, -0.10,  0.02], // 2: neutral N/O
-    [ 0.22,  0.08, -0.10,  0.24, -0.26,  0.06], // 3: pos N+
-    [ 0.22,  0.08, -0.10, -0.26,  0.24,  0.06], // 4: neg O-
-    [-0.12, -0.04,  0.02,  0.06,  0.06, -0.15], // 5: S / other
+    [-0.18, -0.05, 0.14, 0.22, 0.22, -0.12], // 0: C_H
+    [-0.05, -0.02, 0.04, 0.08, 0.08, -0.04], // 1: C_P
+    [0.14, 0.04, -0.08, -0.10, -0.10, 0.02], // 2: neutral N/O
+    [0.22, 0.08, -0.10, 0.24, -0.26, 0.06],  // 3: pos N+
+    [0.22, 0.08, -0.10, -0.26, 0.24, 0.06],  // 4: neg O-
+    [-0.12, -0.04, 0.02, 0.06, 0.06, -0.15], // 5: S / other
 ];
 
 #[inline]
@@ -317,10 +689,18 @@ pub(crate) fn ace_group(a: &PpiAtom) -> usize {
         XS_C_H => 0,
         XS_C_P => 1,
         XS_N_P | XS_N_D | XS_N_A | XS_N_DA => {
-            if a.charge > 0.15 { 3 } else { 2 }
+            if a.charge > 0.15 {
+                3
+            } else {
+                2
+            }
         }
         XS_O_P | XS_O_D | XS_O_A | XS_O_DA => {
-            if a.charge < -0.15 { 4 } else { 2 }
+            if a.charge < -0.15 {
+                4
+            } else {
+                2
+            }
         }
         XS_S_P => 5,
         _ => 5,
@@ -413,7 +793,11 @@ pub fn refine_and_score(
         });
     }
 
-    let buried_sasa = if calc_sasa { compute_buried_sasa(rec, lig, &coords) } else { 0.0 };
+    let buried_sasa = if calc_sasa {
+        compute_buried_sasa(rec, lig, &coords)
+    } else {
+        0.0
+    };
     let mj_energy = eval_mj_interface(rec, lig, &coords);
     let hotspot_score = eval_hotspot_interface(rec, bins, lig, &coords);
 
@@ -434,6 +818,8 @@ pub fn refine_and_score(
         clashes,
         hotspot_score,
         gbsa_pol: 0.0,
+        rank_score: vina_inter,
+        interface_reorg_proxy: 0.0,
     }
 }
 
@@ -596,7 +982,10 @@ fn eval_surface_chem_6dof(
                     (1.0, 0.0)
                 } else {
                     let x = (r - 6.5) / 1.5;
-                    (1.0 - 3.0 * x * x + 2.0 * x * x * x, (-6.0 * x + 6.0 * x * x) / 1.5)
+                    (
+                        1.0 - 3.0 * x * x + 2.0 * x * x * x,
+                        (-6.0 * x + 6.0 * x * x) / 1.5,
+                    )
                 };
                 e += w_elec_grad * u * taper;
                 dor_total += w_elec_grad * (du_dr * taper + u * dt_dr) / r;
@@ -609,7 +998,10 @@ fn eval_surface_chem_6dof(
                     (1.0, 0.0)
                 } else {
                     let x = (r - 4.0) / 2.0;
-                    (1.0 - 3.0 * x * x + 2.0 * x * x * x, (-6.0 * x + 6.0 * x * x) / 2.0)
+                    (
+                        1.0 - 3.0 * x * x + 2.0 * x * x * x,
+                        (-6.0 * x + 6.0 * x * x) / 2.0,
+                    )
                 };
                 e += w_ace * ace_val * s;
                 dor_total += w_ace * ace_val * ds_dr / r;
@@ -671,7 +1063,11 @@ fn refine_surface_chem_6dof(
         let (mut q_new, mut t_new) = (q, t);
         let mut accepted = false;
         for _ in 0..10 {
-            t_new = [t[0] + alpha * p[0], t[1] + alpha * p[1], t[2] + alpha * p[2]];
+            t_new = [
+                t[0] + alpha * p[0],
+                t[1] + alpha * p[1],
+                t[2] + alpha * p[2],
+            ];
             let rv = [
                 alpha * p[3] * rot_scale,
                 alpha * p[4] * rot_scale,
@@ -724,8 +1120,8 @@ fn refine_surface_chem_6dof(
             let rho = 1.0 / sy;
             for i in 0..6 {
                 for j in 0..6 {
-                    h[i][j] += (rho * rho * yhy + rho) * s[i] * s[j]
-                        - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                    h[i][j] +=
+                        (rho * rho * yhy + rho) * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
                 }
             }
         }
@@ -759,8 +1155,9 @@ pub fn refine_and_score_surface_chem(
         };
         if hard_steps > 0 {
             let pre_main = Precalc::new_scaled(ScoringKind::Vina, 0.95);
-            let (qh, th, _) =
-                refine_surface_chem_6dof(rec, bins, lig, &pre_main, q_mid, t_mid, regime, hard_steps);
+            let (qh, th, _) = refine_surface_chem_6dof(
+                rec, bins, lig, &pre_main, q_mid, t_mid, regime, hard_steps,
+            );
             (qh, th)
         } else {
             (q_mid, t_mid)
@@ -821,7 +1218,11 @@ pub fn refine_and_score_surface_chem(
         });
     }
 
-    let buried_sasa = if calc_sasa { compute_buried_sasa(rec, lig, &coords) } else { 0.0 };
+    let buried_sasa = if calc_sasa {
+        compute_buried_sasa(rec, lig, &coords)
+    } else {
+        0.0
+    };
     let mj_energy = eval_mj_interface(rec, lig, &coords);
     let hotspot_score = eval_hotspot_interface(rec, bins, lig, &coords);
 
@@ -842,13 +1243,79 @@ pub fn refine_and_score_surface_chem(
         clashes,
         hotspot_score,
         gbsa_pol: 0.0,
+        rank_score: vina_inter,
+        interface_reorg_proxy: 0.0,
     }
+}
+
+/// Surface-chemistry counterpart of [`refine_and_score_with_lig_anm`].
+pub fn refine_and_score_surface_chem_with_lig_anm(
+    rec: &PpiProtein,
+    bins: &RecBins,
+    lig: &PpiProtein,
+    q0: Quat,
+    t0: Vec3,
+    seed_score: f64,
+    regime: PpiRegime,
+    refine_steps: usize,
+    calc_sasa: bool,
+    lig_anm_modes: usize,
+    lig_anm_rmsd: f64,
+) -> RefinedPpiPose {
+    if lig_anm_modes == 0 || lig_anm_rmsd <= 0.0 {
+        return refine_and_score_surface_chem(
+            rec,
+            bins,
+            lig,
+            q0,
+            t0,
+            seed_score,
+            regime,
+            refine_steps,
+            calc_sasa,
+        );
+    }
+    let lig_modes = positive_anm_modes(lig, lig_anm_modes, lig_anm_rmsd);
+    if lig_modes.is_empty() {
+        return refine_and_score_surface_chem(
+            rec,
+            bins,
+            lig,
+            q0,
+            t0,
+            seed_score,
+            regime,
+            refine_steps,
+            calc_sasa,
+        );
+    }
+    // Surface-chemistry refinement uses the same joint mode optimizer against the
+    // all-atom Vina funnel, then evaluates the final pose with surface metrics.
+    let pre = ppi_precalc();
+    let (q, translation, _rec_amp, lig_amp, _) =
+        refine_joint_6dof_modes(rec, lig, &pre, q0, t0, &[], &lig_modes, refine_steps);
+    let optimized_lig = protein_with_modes(lig, &lig_modes, &lig_amp);
+    refine_and_score_surface_chem(
+        rec,
+        bins,
+        &optimized_lig,
+        q,
+        translation,
+        seed_score,
+        regime,
+        0,
+        calc_sasa,
+    )
 }
 
 /// Convenience helper: compute interface Cα RMSD (LRMSD) between two coordinate sets of the ligand.
 pub fn ligand_ca_rmsd(lig: &PpiProtein, coords_a: &[Vec3], coords_b: &[Vec3]) -> f64 {
     if lig.ca_indices.is_empty() {
-        let s: f64 = coords_a.iter().zip(coords_b).map(|(&a, &b)| dist_sqr(a, b)).sum();
+        let s: f64 = coords_a
+            .iter()
+            .zip(coords_b)
+            .map(|(&a, &b)| dist_sqr(a, b))
+            .sum();
         return (s / coords_a.len().max(1) as f64).sqrt();
     }
     let s: f64 = lig
@@ -940,7 +1407,11 @@ pub fn relax_interface_sidechains(
     let mut rec_grad = vec![[0.0; 3]; nr];
 
     for step in 0..steps {
-        let pre = if step < steps / 2 { &soft_pre } else { &hard_pre };
+        let pre = if step < steps / 2 {
+            &soft_pre
+        } else {
+            &hard_pre
+        };
         for &li in &lig_movable {
             lig_grad[li] = [
                 k_tether * (pose.coords[li][0] - orig[li][0]),
@@ -1203,7 +1674,11 @@ pub fn relax_interface_semiflexible(
     let mut rec_grad = vec![[0.0; 3]; nr];
 
     for step in 0..steps {
-        let pre = if step < steps / 2 { &soft_pre } else { &hard_pre };
+        let pre = if step < steps / 2 {
+            &soft_pre
+        } else {
+            &hard_pre
+        };
         for &li in &lig_movable {
             let k_t = if lig.atoms[li].backbone == BackboneRole::Other {
                 1.0
@@ -1271,7 +1746,8 @@ pub fn relax_interface_semiflexible(
                         } else {
                             let rp = r + 1e-4;
                             let rm_d = (r - 1e-4).max(1.8);
-                            (c_q / (rp * ad4_diel(rp)) - c_q / (rm_d * ad4_diel(rm_d))) / (rp - rm_d)
+                            (c_q / (rp * ad4_diel(rp)) - c_q / (rm_d * ad4_diel(rm_d)))
+                                / (rp - rm_d)
                         };
                         let (taper, dt_dr) = if r <= 6.5 {
                             (1.0, 0.0)
@@ -1449,7 +1925,10 @@ fn eval_coords_6dof(
                     (1.0, 0.0)
                 } else {
                     let x = (r - 6.5) / 1.5;
-                    (1.0 - 3.0 * x * x + 2.0 * x * x * x, (-6.0 * x + 6.0 * x * x) / 1.5)
+                    (
+                        1.0 - 3.0 * x * x + 2.0 * x * x * x,
+                        (-6.0 * x + 6.0 * x * x) / 1.5,
+                    )
                 };
                 e += 0.25 * u * taper;
                 dor_total += 0.25 * (du_dr * taper + u * dt_dr) / r;
@@ -1460,7 +1939,10 @@ fn eval_coords_6dof(
                     (1.0, 0.0)
                 } else {
                     let x = (r - 4.0) / 2.0;
-                    (1.0 - 3.0 * x * x + 2.0 * x * x * x, (-6.0 * x + 6.0 * x * x) / 2.0)
+                    (
+                        1.0 - 3.0 * x * x + 2.0 * x * x * x,
+                        (-6.0 * x + 6.0 * x * x) / 2.0,
+                    )
                 };
                 e += 0.30 * ace_val * s;
                 dor_total += 0.30 * ace_val * ds_dr / r;
@@ -1535,7 +2017,11 @@ fn compact_coords_6dof(
         let (mut q_new, mut t_new) = (q, t);
         let mut accepted = false;
         for _ in 0..8 {
-            t_new = [t[0] + alpha * p[0], t[1] + alpha * p[1], t[2] + alpha * p[2]];
+            t_new = [
+                t[0] + alpha * p[0],
+                t[1] + alpha * p[1],
+                t[2] + alpha * p[2],
+            ];
             let rv = [
                 alpha * p[3] * rot_scale,
                 alpha * p[4] * rot_scale,
@@ -1590,8 +2076,8 @@ fn compact_coords_6dof(
             let rho = 1.0 / sy;
             for i in 0..6 {
                 for j in 0..6 {
-                    h[i][j] += (rho * rho * yhy + rho) * s[i] * s[j]
-                        - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                    h[i][j] +=
+                        (rho * rho * yhy + rho) * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
                 }
             }
         }

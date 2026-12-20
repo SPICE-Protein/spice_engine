@@ -1,6 +1,8 @@
 use crate::engine::SpiceEngine;
 
-use super::{CommandReport, CommandSession, DockArgs, DockPoseSummary, DockPpiArgs};
+#[cfg(feature = "dock")]
+use super::DockPoseSummary;
+use super::{CommandReport, CommandSession, DockArgs, DockPpiArgs};
 
 #[cfg(not(feature = "dock"))]
 pub(super) fn execute_dock(
@@ -8,7 +10,10 @@ pub(super) fn execute_dock(
     _engine: &mut SpiceEngine,
     _args: &DockArgs,
 ) -> Result<CommandReport, String> {
-    Err("docking requires the `dock` feature (rebuild with `--features dock` or `--features tui`)".into())
+    Err(
+        "docking requires the `dock` feature (rebuild with `--features dock` or `--features tui`)"
+            .into(),
+    )
 }
 
 #[cfg(all(feature = "dock", target_arch = "wasm32"))]
@@ -54,8 +59,8 @@ fn load_ligand_for_dock(path: &str) -> Result<crate::dock::Ligand, String> {
                 .map_err(|e| format!("failed to parse PDBQT '{path}': {e}"))
         }
         "sdf" => {
-            let sdf = bio_files::Sdf::load(p)
-                .map_err(|e| format!("failed to load SDF '{path}': {e}"))?;
+            let sdf =
+                bio_files::Sdf::load(p).map_err(|e| format!("failed to load SDF '{path}': {e}"))?;
             crate::dock::gaff::ligand_from_generic(&sdf.atoms, &sdf.bonds)
                 .map_err(|e| format!("failed to parameterize SDF '{path}': {e}"))
         }
@@ -87,11 +92,7 @@ fn write_dock_poses_pdb(
             pose.affinity, pose.inter, pose.intra
         );
         for (a_idx, atom) in lig.atoms.iter().enumerate() {
-            let c = pose
-                .coords
-                .get(a_idx)
-                .copied()
-                .unwrap_or(atom.coords);
+            let c = pose.coords.get(a_idx).copied().unwrap_or(atom.coords);
             let ad_name = crate::dock::atom::ad_kind(atom.ad)
                 .map(|k| k.name)
                 .unwrap_or("C");
@@ -140,8 +141,8 @@ fn load_ligand_tree_for_dock(path: &str) -> Result<crate::dock::pdbqt::PTree, St
                 .map_err(|e| format!("failed to parse PDBQT '{path}': {e}"))
         }
         "sdf" => {
-            let sdf = bio_files::Sdf::load(p)
-                .map_err(|e| format!("failed to load SDF '{path}': {e}"))?;
+            let sdf =
+                bio_files::Sdf::load(p).map_err(|e| format!("failed to load SDF '{path}': {e}"))?;
             crate::dock::gaff::tree_from_generic(&sdf.atoms, &sdf.bonds)
                 .map_err(|e| format!("failed to parameterize SDF '{path}': {e}"))
         }
@@ -175,8 +176,13 @@ pub(super) fn execute_dock(
     };
 
     let mut logs = Vec::new();
-    let center: [f64; 3] = if let Some(c) = args.center {
-        c
+    // Capture pocket volume/druggability for Lua scoring context
+    let (center, pocket_volume, pocket_druggability) = if let Some(c) = args.center {
+        (
+            c,
+            args.pocket_volume.max(0.0),
+            args.pocket_druggability.clamp(0.0, 1.0),
+        )
     } else {
         let pockets = crate::pocket::calculate_engine_pockets(engine, 1.0);
         if pockets.is_empty() {
@@ -194,7 +200,11 @@ pub(super) fn execute_dock(
             "using pocket #{} (id={}, vol={:.1} Å³, drug={:.2}) at [{:.2}, {:.2}, {:.2}]",
             idx, p.id, p.volume, p.druggability, p.center[0], p.center[1], p.center[2]
         ));
-        [p.center[0] as f64, p.center[1] as f64, p.center[2] as f64]
+        (
+            [p.center[0] as f64, p.center[1] as f64, p.center[2] as f64],
+            p.volume as f64,
+            p.druggability as f64,
+        )
     };
 
     let size = args.size.unwrap_or([20.0, 20.0, 20.0]);
@@ -204,6 +214,10 @@ pub(super) fn execute_dock(
     cfg.scoring = scoring;
     cfg.seed = args.seed;
     cfg.vdw_scale = args.vdw_scale;
+    cfg.pocket_volume = pocket_volume;
+    cfg.pocket_druggability = pocket_druggability;
+    cfg.custom_score_lua = args.score_lua.as_ref().map(std::path::PathBuf::from);
+    cfg.dump_features = args.dump_features.as_ref().map(std::path::PathBuf::from);
 
     let (rec, lig, mut poses) = if args.ifd {
         let rec = crate::dock::gaff::receptor_from_engine(engine)
@@ -345,7 +359,10 @@ pub(super) fn execute_dock(
             ));
         } else {
             write_dock_poses_pdb(out_path, &lig, &poses)?;
-            logs.push(format!("saved {} docked pose(s) to {out_path}", poses.len()));
+            logs.push(format!(
+                "saved {} docked pose(s) to {out_path}",
+                poses.len()
+            ));
         }
     }
 
@@ -398,6 +415,14 @@ pub(super) fn execute_dock_ppi(
     cfg.refine_steps = args.refine_steps;
     cfg.zoom_top_k = args.zoom_top_k;
     cfg.auto_route = args.auto_route;
+    cfg.custom_score_lua = args.score_lua.as_ref().map(std::path::PathBuf::from);
+    cfg.dump_features = args.dump_features.as_ref().map(std::path::PathBuf::from);
+    cfg.rec_anm_modes = args.rec_anm_modes;
+    cfg.max_conformers = args.max_conformers.max(1);
+    cfg.rec_anm_rmsd = args.rec_anm_rmsd.max(0.0);
+    cfg.lig_anm_modes = args.lig_anm_modes;
+    cfg.lig_anm_rmsd = args.lig_anm_rmsd.max(0.0);
+    cfg.adaptive_sampling.enabled = args.adaptive_sampling;
     let p = &session.ppi_router;
     cfg.router = crate::dock::ppi::PpiRouterConfig {
         cv_local_radius: p.cv_local,
@@ -454,9 +479,16 @@ pub(super) fn execute_dock_ppi(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("ppi_docked");
-        let (cif_p, cxc_p) =
-            crate::dock::write_ppi_dock_bundle(parent, stem, &rec, &lig, &poses, poses.len().min(10), None)
-                .map_err(|e| format!("failed to write PPI mmCIF+ChimeraX bundle: {e}"))?;
+        let (cif_p, cxc_p) = crate::dock::write_ppi_dock_bundle(
+            parent,
+            stem,
+            &rec,
+            &lig,
+            &poses,
+            poses.len().min(10),
+            None,
+        )
+        .map_err(|e| format!("failed to write PPI mmCIF+ChimeraX bundle: {e}"))?;
         logs.push(format!(
             "saved top {} PPI pose(s) to {} & {}",
             poses.len().min(10),
@@ -490,4 +522,3 @@ pub(super) fn execute_dock_ppi(
 
     Ok(session.report_with_logs(engine, logs))
 }
-

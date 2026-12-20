@@ -229,8 +229,23 @@ pub fn monte_carlo<R: Rng>(
     prm: &McParams,
     rng: &mut R,
 ) -> Vec<Output> {
+    monte_carlo_with_samples(lig, pairs, inter, c1, c2, prm, rng).0
+}
+
+/// Monte-Carlo run plus every accepted/local-minimized candidate sampled along the way.
+/// The second vector is only used for explicit offline sample export.
+pub fn monte_carlo_with_samples<R: Rng>(
+    lig: &Ligand,
+    pairs: &PairSet,
+    inter: &dyn Inter,
+    c1: Vec3,
+    c2: Vec3,
+    prm: &McParams,
+    rng: &mut R,
+) -> (Vec<Output>, Vec<Output>) {
     let mut st = lig.new_state();
     let mut out: Vec<Output> = Vec::new();
+    let mut samples: Vec<Output> = Vec::new();
     let mut evalcount = 0usize;
     let mut tmp = Output { conf: lig.initial_conf(), e: 0.0, coords: Vec::new() };
     tmp.conf.randomize(c1, c2, rng);
@@ -255,6 +270,7 @@ pub fn monte_carlo<R: Rng>(
                     quasi_newton(&mut obj, &mut tmp, prm.local_steps, &mut evalcount);
                 }
                 tmp.coords = lig.heavy_coords(&st);
+                samples.push(tmp.clone());
                 add_to_output(&mut out, tmp.clone(), prm.min_rmsd, prm.num_saved);
                 if tmp.e < best_e {
                     best_e = tmp.e;
@@ -262,5 +278,5 @@ pub fn monte_carlo<R: Rng>(
             }
         }
     }
-    out
+    (out, samples)
 }

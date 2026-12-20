@@ -56,6 +56,8 @@ pub struct FftGridConfig {
     /// Number of secondary non-overlapping translation peaks per zoomed seed rotation
     /// placed into a split pool (`cluster_size = 1`, bypassing ClusPro clustering; default `1`).
     pub secondary_peaks: usize,
+    /// Keep translation peaks from distinct spatial blocks when top_per_rotation > 1.
+    pub translation_diversity: bool,
     /// Maximum total hits kept after merging all rotations (default `2000`).
     pub max_hits: usize,
 }
@@ -73,6 +75,7 @@ impl Default for FftGridConfig {
             top_per_rotation: 1,
             secondary_peaks: 1,
             max_hits: 2000,
+            translation_diversity: false,
         }
     }
 }
@@ -191,7 +194,14 @@ impl RealFft3d {
         let mut cplanner = FftPlanner::<f32>::new();
         let c2c_fwd = cplanner.plan_fft_forward(n);
         let c2c_inv = cplanner.plan_fft_inverse(n);
-        RealFft3d { n, nz: n / 2 + 1, r2c, c2r, c2c_fwd, c2c_inv }
+        RealFft3d {
+            n,
+            nz: n / 2 + 1,
+            r2c,
+            c2r,
+            c2c_fwd,
+            c2c_inv,
+        }
     }
 
     pub fn spec_len(&self) -> usize {
@@ -238,7 +248,8 @@ impl RealFft3d {
                 for y in 0..n {
                     sc.line[y] = out_spec[x_off + y * nz + z];
                 }
-                self.c2c_fwd.process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
+                self.c2c_fwd
+                    .process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
                 for y in 0..n {
                     out_spec[x_off + y * nz + z] = sc.line[y];
                 }
@@ -249,7 +260,8 @@ impl RealFft3d {
             for x in 0..n {
                 sc.line[x] = out_spec[x * x_stride + yz];
             }
-            self.c2c_fwd.process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
+            self.c2c_fwd
+                .process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
             for x in 0..n {
                 out_spec[x * x_stride + yz] = sc.line[x];
             }
@@ -271,7 +283,8 @@ impl RealFft3d {
             for x in 0..n {
                 sc.line[x] = spec[x * x_stride + yz];
             }
-            self.c2c_inv.process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
+            self.c2c_inv
+                .process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
             for x in 0..n {
                 spec[x * x_stride + yz] = sc.line[x];
             }
@@ -283,7 +296,8 @@ impl RealFft3d {
                 for y in 0..n {
                     sc.line[y] = spec[x_off + y * nz + z];
                 }
-                self.c2c_inv.process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
+                self.c2c_inv
+                    .process_with_scratch(&mut sc.line, &mut sc.c2c_buf);
                 for y in 0..n {
                     spec[x_off + y * nz + z] = sc.line[y];
                 }
@@ -310,7 +324,9 @@ fn residue_inv_counts(p: &PpiProtein) -> HashMap<usize, f32> {
     for a in &p.atoms {
         *cnt.entry(a.residue_idx).or_default() += 1;
     }
-    cnt.into_iter().map(|(r, c)| (r, 1.0 / (c.max(1) as f32))).collect()
+    cnt.into_iter()
+        .map(|(r, c)| (r, 1.0 / (c.max(1) as f32)))
+        .collect()
 }
 
 struct ReceptorSpectra {
@@ -324,7 +340,11 @@ struct ReceptorSpectra {
     eig: PairwiseEigen,
 }
 
-fn build_receptor_spectra(rec: &PpiProtein, lig: &PpiProtein, cfg: &FftGridConfig) -> ReceptorSpectra {
+fn build_receptor_spectra(
+    rec: &PpiProtein,
+    lig: &PpiProtein,
+    cfg: &FftGridConfig,
+) -> ReceptorSpectra {
     let min_span = 2.0 * (rec.max_radius + lig.max_radius) + 6.0;
     let raw_n = (min_span / cfg.spacing).ceil() as usize;
     let (n, h) = if cfg.max_grid_n > 0 && raw_n > cfg.max_grid_n {
@@ -341,9 +361,21 @@ fn build_receptor_spectra(rec: &PpiProtein, lig: &PpiProtein, cfg: &FftGridConfi
     let mut r_shape = vec![0.0f32; n3];
     let use_elec = cfg.elec_weight.abs() > 1e-6;
     let use_pair = cfg.pairwise_weight.abs() > 1e-6;
-    let mut r_elec = if use_elec { vec![0.0f32; n3] } else { Vec::new() };
-    let mut r_mj0 = if use_pair { vec![0.0f32; n3] } else { Vec::new() };
-    let mut r_mj1 = if use_pair { vec![0.0f32; n3] } else { Vec::new() };
+    let mut r_elec = if use_elec {
+        vec![0.0f32; n3]
+    } else {
+        Vec::new()
+    };
+    let mut r_mj0 = if use_pair {
+        vec![0.0f32; n3]
+    } else {
+        Vec::new()
+    };
+    let mut r_mj1 = if use_pair {
+        vec![0.0f32; n3]
+    } else {
+        Vec::new()
+    };
 
     let mask = rec.interface_mask.as_deref();
     let idx = |x: usize, y: usize, z: usize| (x * n + y) * n + z;
@@ -552,7 +584,16 @@ fn build_receptor_spectra(rec: &PpiProtein, lig: &PpiProtein, cfg: &FftGridConfi
         (None, None)
     };
 
-    ReceptorSpectra { n, h, fft, r_shape_hat, r_elec_hat, r_mj0_hat, r_mj1_hat, eig }
+    ReceptorSpectra {
+        n,
+        h,
+        fft,
+        r_shape_hat,
+        r_elec_hat,
+        r_mj0_hat,
+        r_mj1_hat,
+        eig,
+    }
 }
 
 fn eval_rotations(
@@ -563,7 +604,16 @@ fn eval_rotations(
     cfg: &FftGridConfig,
     lig_inv_cnt: &[f32],
 ) -> Vec<FftHit> {
-    let mut hits = eval_rotations_raw(rec_centroid, spec, lig, rotations, cfg, lig_inv_cnt, cfg.top_per_rotation.max(1));
+    let mut hits = eval_rotations_raw(
+        rec_centroid,
+        spec,
+        lig,
+        rotations,
+        cfg,
+        lig_inv_cnt,
+        cfg.top_per_rotation.max(1),
+        None,
+    );
     hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
     hits.truncate(cfg.max_hits.max(1));
     hits
@@ -578,7 +628,16 @@ fn eval_rotations_per_rot(
     cfg: &FftGridConfig,
     lig_inv_cnt: &[f32],
 ) -> Vec<FftHit> {
-    eval_rotations_raw(rec_centroid, spec, lig, rotations, cfg, lig_inv_cnt, 1)
+    eval_rotations_raw(
+        rec_centroid,
+        spec,
+        lig,
+        rotations,
+        cfg,
+        lig_inv_cnt,
+        1,
+        None,
+    )
 }
 
 fn eval_rotations_raw(
@@ -589,6 +648,7 @@ fn eval_rotations_raw(
     cfg: &FftGridConfig,
     lig_inv_cnt: &[f32],
     top_k: usize,
+    observe_grid: Option<&(dyn Fn(&[f32]) + Sync)>,
 ) -> Vec<FftHit> {
     let n = spec.n;
     let n3 = n * n * n;
@@ -656,38 +716,53 @@ fn eval_rotations_raw(
                     }
                     if use_pair && a.aa_idx < 20 && active {
                         let inv_n = lig_inv_cnt[ai];
-                        b.mj0_real[k] += (spec.eig.lambda[0] * spec.eig.vecs[0][a.aa_idx as usize]) as f32 * inv_n;
-                        b.mj1_real[k] += (spec.eig.lambda[1] * spec.eig.vecs[1][a.aa_idx as usize]) as f32 * inv_n;
+                        b.mj0_real[k] += (spec.eig.lambda[0] * spec.eig.vecs[0][a.aa_idx as usize])
+                            as f32
+                            * inv_n;
+                        b.mj1_real[k] += (spec.eig.lambda[1] * spec.eig.vecs[1][a.aa_idx as usize])
+                            as f32
+                            * inv_n;
                     }
                 }
 
                 // Channel 1a: shape
                 spec.fft.forward_real(&mut b.real, &mut b.l_hat, &mut b.sc);
-                for (acc, (&r, &l)) in b.acc_hat.iter_mut().zip(spec.r_shape_hat.iter().zip(&b.l_hat)) {
+                for (acc, (&r, &l)) in b
+                    .acc_hat
+                    .iter_mut()
+                    .zip(spec.r_shape_hat.iter().zip(&b.l_hat))
+                {
                     *acc = r * l.conj();
                 }
                 // Channel 1b: electrostatics
                 if let Some(ref re_hat) = spec.r_elec_hat {
-                    spec.fft.forward_real(&mut b.elec_real, &mut b.l_hat, &mut b.sc);
+                    spec.fft
+                        .forward_real(&mut b.elec_real, &mut b.l_hat, &mut b.sc);
                     for (acc, (&r, &l)) in b.acc_hat.iter_mut().zip(re_hat.iter().zip(&b.l_hat)) {
                         *acc += r * l.conj();
                     }
                 }
                 // Channel 2a & 2b: MJ96 eigenmodes 0 & 1
                 if let (Some(rm0), Some(rm1)) = (&spec.r_mj0_hat, &spec.r_mj1_hat) {
-                    spec.fft.forward_real(&mut b.mj0_real, &mut b.l_hat, &mut b.sc);
+                    spec.fft
+                        .forward_real(&mut b.mj0_real, &mut b.l_hat, &mut b.sc);
                     for (acc, (&r, &l)) in b.acc_hat.iter_mut().zip(rm0.iter().zip(&b.l_hat)) {
                         *acc += pw * (r * l.conj());
                     }
-                    spec.fft.forward_real(&mut b.mj1_real, &mut b.l_hat, &mut b.sc);
+                    spec.fft
+                        .forward_real(&mut b.mj1_real, &mut b.l_hat, &mut b.sc);
                     for (acc, (&r, &l)) in b.acc_hat.iter_mut().zip(rm1.iter().zip(&b.l_hat)) {
                         *acc += pw * (r * l.conj());
                     }
                 }
 
                 // ONE single inverse 3D C2R FFT for the summed spectrum!
-                spec.fft.inverse_real(&mut b.acc_hat, &mut b.real, &mut b.sc);
+                spec.fft
+                    .inverse_real(&mut b.acc_hat, &mut b.real, &mut b.sc);
 
+                if let Some(observe) = observe_grid {
+                    observe(&b.real);
+                }
                 let best: Vec<(f32, usize)> = if top_k == 1 {
                     let mut best_s = f32::NEG_INFINITY;
                     let mut best_k = 0usize;
@@ -700,8 +775,29 @@ fn eval_rotations_raw(
                     vec![(best_s, best_k)]
                 } else {
                     // Collect top candidate voxels and greedily keep peaks >= 4 grid cells apart.
-                    let cand_cap = (top_k * 16).min(b.real.len());
-                    let mut cands: Vec<(f32, usize)> = Vec::with_capacity(cand_cap + 1);
+                    let cand_cap = top_k.saturating_mul(16).min(b.real.len());
+                    let mut cands: Vec<(f32, usize)> = if cfg.translation_diversity {
+                        let blocks = 4usize;
+                        let block = (n / blocks).max(1);
+                        let mut block_best =
+                            std::collections::HashMap::<usize, (f32, usize)>::new();
+                        for (k, &s) in b.real.iter().enumerate() {
+                            let x = k / (n * n);
+                            let rem = k % (n * n);
+                            let y = rem / n;
+                            let z = rem % n;
+                            let key =
+                                (x / block) * blocks * blocks + (y / block) * blocks + (z / block);
+                            if block_best.get(&key).is_none_or(|&(old, _)| s > old) {
+                                block_best.insert(key, (s, k));
+                            }
+                        }
+                        let mut blocks: Vec<_> = block_best.into_values().collect();
+                        blocks.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        blocks
+                    } else {
+                        Vec::new()
+                    };
                     let mut thresh = f32::NEG_INFINITY;
                     for (k, &s) in b.real.iter().enumerate() {
                         if s > thresh {
@@ -712,6 +808,35 @@ fn eval_rotations_raw(
                                 thresh = cands[cand_cap - 1].0;
                             }
                         }
+                    }
+                    // Keep block winners as a hard quota. The previous implementation
+                    // inserted them before the global list, then the global truncation
+                    // silently discarded the lower scoring blocks.
+                    if cfg.translation_diversity {
+                        let mut block_winners = std::collections::HashSet::new();
+                        let block = (n / 4).max(1);
+                        for &(_, k) in &cands {
+                            let x = k / (n * n);
+                            let rem = k % (n * n);
+                            let y = rem / n;
+                            let z = rem % n;
+                            block_winners.insert((x / block) * 16 + (y / block) * 4 + z / block);
+                        }
+                        let mut extras: Vec<_> = b
+                            .real
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(k, &s)| {
+                                let x = k / (n * n);
+                                let rem = k % (n * n);
+                                let y = rem / n;
+                                let z = rem % n;
+                                let key = (x / block) * 16 + (y / block) * 4 + z / block;
+                                (!block_winners.contains(&key)).then_some((s, k))
+                            })
+                            .collect();
+                        extras.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        cands.extend(extras.into_iter().take(top_k.saturating_mul(4)));
                     }
                     cands.sort_by(|x, y| y.0.total_cmp(&x.0));
                     let wrap_dist = |a: usize, b_coord: usize| -> usize {
@@ -726,7 +851,10 @@ fn eval_rotations_raw(
                         let ty = rem / n;
                         let tz = rem % n;
                         let far = picked_xyz.iter().all(|&(px, py, pz)| {
-                            wrap_dist(tx, px).max(wrap_dist(ty, py)).max(wrap_dist(tz, pz)) >= 4
+                            wrap_dist(tx, px)
+                                .max(wrap_dist(ty, py))
+                                .max(wrap_dist(tz, pz))
+                                >= 4
                         });
                         if far {
                             picked.push((s, k));
@@ -749,7 +877,11 @@ fn eval_rotations_raw(
                             rec_centroid[1] + (ty as f64 - half) * h,
                             rec_centroid[2] + (tz as f64 - half) * h,
                         ];
-                        FftHit { q, translation, fft_score: (s as f64) * inv_n3 }
+                        FftHit {
+                            q,
+                            translation,
+                            fft_score: (s as f64) * inv_n3,
+                        }
                     })
                     .collect::<Vec<_>>()
             },
@@ -758,6 +890,39 @@ fn eval_rotations_raw(
         .collect();
 
     hits
+}
+
+/// Diagnostic replay for a single orientation. Calls the observer once, before
+/// candidate truncation or peak suppression. Scores are unnormalized inverse FFT
+/// values; divide by n³ to compare with FftHit scores.
+pub fn inspect_translation_grid(
+    rec: &PpiProtein,
+    lig: &PpiProtein,
+    q: Quat,
+    cfg: &FftGridConfig,
+    observer: impl Fn(&[f32], usize, f64) + Sync,
+) {
+    let spec = build_receptor_spectra(rec, lig, cfg);
+    let weights = if spec.r_mj0_hat.is_some() {
+        let counts = residue_inv_counts(lig);
+        lig.atoms
+            .iter()
+            .map(|a| counts.get(&a.residue_idx).copied().unwrap_or(1.0))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let callback = |values: &[f32]| observer(values, spec.n, spec.h);
+    eval_rotations_raw(
+        rec.centroid,
+        &spec,
+        lig,
+        &[q],
+        cfg,
+        &weights,
+        1,
+        Some(&callback),
+    );
 }
 
 /// Global 3D FFT search over `rotations` in parallel (`rayon`), returning top hits sorted
@@ -810,14 +975,28 @@ pub fn fft_search_with_zoom_split(
     let active_rots: &[Quat] = if rotations.len() >= 8_000 && zoom_top_k > 0 {
         let mut coarse_cfg = cfg.clone();
         coarse_cfg.spacing = cfg.spacing.max(2.0);
-        coarse_cfg.max_grid_n = if cfg.max_grid_n == 0 { 64 } else { cfg.max_grid_n.min(64) };
+        coarse_cfg.max_grid_n = if cfg.max_grid_n == 0 {
+            64
+        } else {
+            cfg.max_grid_n.min(64)
+        };
         coarse_cfg.surface_layer = cfg.surface_layer.max(2.2);
         let step = (rotations.len() / 3600).max(1);
         let coarse_rots: Vec<Quat> = rotations.iter().step_by(step).copied().collect();
         let coarse_spec = build_receptor_spectra(rec, lig, &coarse_cfg);
-        let coarse_inv = if coarse_spec.r_mj0_hat.is_some() { lig_inv_cnt_fn() } else { Vec::new() };
-        let mut coarse_hits =
-            eval_rotations(rec.centroid, &coarse_spec, lig, &coarse_rots, &coarse_cfg, &coarse_inv);
+        let coarse_inv = if coarse_spec.r_mj0_hat.is_some() {
+            lig_inv_cnt_fn()
+        } else {
+            Vec::new()
+        };
+        let mut coarse_hits = eval_rotations(
+            rec.centroid,
+            &coarse_spec,
+            lig,
+            &coarse_rots,
+            &coarse_cfg,
+            &coarse_inv,
+        );
         // Also sample 2 low-frequency ANM conformers (±1.5 Å) on the fast coarse grid
         // so backbone-flexible Bal complexes can enter Stage-2 fine refinement.
         let pre_anm = super::anm::generate_anm_atom_displacements(lig, 1, 1.5);
@@ -858,6 +1037,19 @@ pub fn fft_search_with_zoom_split(
                 }
             }
         }
+        // Leave the score-selected orientations intact. When the hit budget has
+        // room, also sample across SO(3) without the coarse-grid score gate.
+        // Thin interfaces that score poorly on the coarse grid can then reach
+        // the fine FFT. Bound extra fine-grid work to one additional seed batch.
+        let capacity = cfg.max_hits / cfg.top_per_rotation.max(1);
+        let extra = capacity.saturating_sub(top_rots.len()).min(top_rots.len());
+        for i in 0..extra {
+            let q = rotations[(i * rotations.len() + rotations.len() / 2) / extra];
+            let key = q.map(|x| (x * 1e4) as i64);
+            if seen_q.insert(key) {
+                top_rots.push(q);
+            }
+        }
         fine_rots = top_rots;
         &fine_rots
     } else {
@@ -882,12 +1074,14 @@ pub fn fft_search_with_zoom_split(
     if eff_zoom_k > 0 && zoom_angle_deg > 0.1 {
         let delta_rad = zoom_angle_deg.to_radians();
         let mut seen_q: HashSet<[i64; 4]> = HashSet::new();
-        let qkey = |q: Quat| [
-            (q[0] * 1e4) as i64,
-            (q[1] * 1e4) as i64,
-            (q[2] * 1e4) as i64,
-            (q[3] * 1e4) as i64,
-        ];
+        let qkey = |q: Quat| {
+            [
+                (q[0] * 1e4) as i64,
+                (q[1] * 1e4) as i64,
+                (q[2] * 1e4) as i64,
+                (q[3] * 1e4) as i64,
+            ]
+        };
         let mut seed_indices = Vec::new();
         let mut seed_rots = Vec::new();
         let mut zoom_rots = Vec::new();
@@ -902,10 +1096,14 @@ pub fn fft_search_with_zoom_split(
             }
         }
         if !zoom_rots.is_empty() {
-            let zoom_hits = eval_rotations_per_rot(rec.centroid, &spec, lig, &zoom_rots, cfg, &lig_inv_cnt);
+            let zoom_hits =
+                eval_rotations_per_rot(rec.centroid, &spec, lig, &zoom_rots, cfg, &lig_inv_cnt);
             for (s_i, &hit_idx) in seed_indices.iter().enumerate() {
                 let chunk = &zoom_hits[s_i * 26..(s_i + 1) * 26];
-                if let Some(best_z) = chunk.iter().max_by(|a, b| a.fft_score.total_cmp(&b.fft_score)) {
+                if let Some(best_z) = chunk
+                    .iter()
+                    .max_by(|a, b| a.fft_score.total_cmp(&b.fft_score))
+                {
                     if best_z.fft_score > hits[hit_idx].fft_score {
                         hits[hit_idx] = best_z.clone();
                         seed_rots[s_i] = best_z.q;
@@ -915,15 +1113,21 @@ pub fn fft_search_with_zoom_split(
             hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
         }
         if cfg.secondary_peaks > 0 && !seed_rots.is_empty() {
-            let mut sec_cfg = cfg.clone();
-            sec_cfg.top_per_rotation = 1 + cfg.secondary_peaks;
-            let k_per = sec_cfg.top_per_rotation;
-            let multi = eval_rotations_per_rot(rec.centroid, &spec, lig, &seed_rots, &sec_cfg, &lig_inv_cnt);
-            for chunk in multi.chunks(k_per) {
-                for h in chunk.iter().skip(1) {
-                    secondary_hits.push(h.clone());
-                }
-            }
+            let k_per = cfg.secondary_peaks.saturating_add(1);
+            let multi = eval_rotations_raw(
+                rec.centroid,
+                &spec,
+                lig,
+                &seed_rots,
+                cfg,
+                &lig_inv_cnt,
+                k_per,
+                None,
+            );
+            // Peak suppression can return fewer than k_per hits. Group by seed rather
+            // than chunk length so the primary of the next rotation never leaks in.
+            let mut seen = HashSet::new();
+            secondary_hits.extend(multi.into_iter().filter(|h| !seen.insert(qkey(h.q))));
             secondary_hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
             secondary_hits.truncate(30);
         }

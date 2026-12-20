@@ -15,7 +15,11 @@ use spice_engine::dock::ppi::*;
 fn kabsch_transform(src: &[Vec3], dst: &[Vec3]) -> ([[f64; 3]; 3], Vec3, Vec3) {
     let n = src.len().min(dst.len());
     if n < 3 {
-        return ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0; 3], [0.0; 3]);
+        return (
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [0.0; 3],
+            [0.0; 3],
+        );
     }
     let mut cs = [0.0; 3];
     let mut cd = [0.0; 3];
@@ -40,10 +44,30 @@ fn kabsch_transform(src: &[Vec3], dst: &[Vec3]) -> ([[f64; 3]; 3], Vec3, Vec3) {
         }
     }
     let mut k_mat = [
-        [s[0][0] + s[1][1] + s[2][2], s[1][2] - s[2][1], s[2][0] - s[0][2], s[0][1] - s[1][0]],
-        [s[1][2] - s[2][1], s[0][0] - s[1][1] - s[2][2], s[0][1] + s[1][0], s[2][0] + s[0][2]],
-        [s[2][0] - s[0][2], s[0][1] + s[1][0], -s[0][0] + s[1][1] - s[2][2], s[1][2] + s[2][1]],
-        [s[0][1] - s[1][0], s[2][0] + s[0][2], s[1][2] + s[2][1], -s[0][0] - s[1][1] + s[2][2]],
+        [
+            s[0][0] + s[1][1] + s[2][2],
+            s[1][2] - s[2][1],
+            s[2][0] - s[0][2],
+            s[0][1] - s[1][0],
+        ],
+        [
+            s[1][2] - s[2][1],
+            s[0][0] - s[1][1] - s[2][2],
+            s[0][1] + s[1][0],
+            s[2][0] + s[0][2],
+        ],
+        [
+            s[2][0] - s[0][2],
+            s[0][1] + s[1][0],
+            -s[0][0] + s[1][1] - s[2][2],
+            s[1][2] + s[2][1],
+        ],
+        [
+            s[0][1] - s[1][0],
+            s[2][0] + s[0][2],
+            s[1][2] + s[2][1],
+            -s[0][0] - s[1][1] + s[2][2],
+        ],
     ];
     let mut v = [[0.0; 4]; 4];
     for i in 0..4 {
@@ -95,7 +119,9 @@ fn kabsch_transform(src: &[Vec3], dst: &[Vec3]) -> ([[f64; 3]; 3], Vec3, Vec3) {
             v[r][q] = sn * vrp + c * vrq;
         }
     }
-    let best = (0..4).max_by(|&a, &b| k_mat[a][a].total_cmp(&k_mat[b][b])).unwrap_or(0);
+    let best = (0..4)
+        .max_by(|&a, &b| k_mat[a][a].total_cmp(&k_mat[b][b]))
+        .unwrap_or(0);
     let q = qnormalize([v[0][best], v[1][best], v[2][best], v[3][best]]);
     (quat_to_mat(q), cs, cd)
 }
@@ -163,7 +189,11 @@ fn match_residues(
     for i in 1..=nu {
         for j in 1..=nb {
             let s_diag = dp[(i - 1) * w + (j - 1)]
-                + if u_res[i - 1].0 == b_res[j - 1].0 { 3 } else { -1 };
+                + if u_res[i - 1].0 == b_res[j - 1].0 {
+                    3
+                } else {
+                    -1
+                };
             let s_up = dp[(i - 1) * w + j] - 2;
             let s_left = dp[i * w + (j - 1)] - 2;
             let (best, dir) = if s_diag >= s_up && s_diag >= s_left {
@@ -271,10 +301,14 @@ impl<'a> UnboundEvalContext<'a> {
         let mut iface_rec_b = HashSet::new();
         let mut iface_lig_b = HashSet::new();
         for (ri, ra) in rec_b.atoms.iter().enumerate() {
-            let Some(&ru_idx) = rec_b_to_u.get(&ra.residue_idx) else { continue };
+            let Some(&ru_idx) = rec_b_to_u.get(&ra.residue_idx) else {
+                continue;
+            };
             let rp = rec_b_coords[ri];
             for (li, la) in lig_b.atoms.iter().enumerate() {
-                let Some(&lu_idx) = lig_b_to_u.get(&la.residue_idx) else { continue };
+                let Some(&lu_idx) = lig_b_to_u.get(&la.residue_idx) else {
+                    continue;
+                };
                 let d2 = dist_sqr(rp, lig_b_coords[li]);
                 if d2 < 100.0 {
                     iface_rec_b.insert((ru_idx, ra.residue_idx));
@@ -326,8 +360,10 @@ impl<'a> UnboundEvalContext<'a> {
         }
         let lrmsd = (l2 / self.lig_ca_pairs.len() as f64).sqrt();
 
-        let mut mod_iface = Vec::with_capacity(self.iface_rec_u_ca.len() + self.iface_lig_u_ca.len());
-        let mut nat_iface = Vec::with_capacity(self.iface_rec_b_pos.len() + self.iface_lig_b_pos.len());
+        let mut mod_iface =
+            Vec::with_capacity(self.iface_rec_u_ca.len() + self.iface_lig_u_ca.len());
+        let mut nat_iface =
+            Vec::with_capacity(self.iface_rec_b_pos.len() + self.iface_lig_b_pos.len());
         for (&ui, &bp) in self.iface_rec_u_ca.iter().zip(&self.iface_rec_b_pos) {
             mod_iface.push(self.rec_u.atoms[ui].pos);
             nat_iface.push(bp);
@@ -356,7 +392,8 @@ impl<'a> UnboundEvalContext<'a> {
         }
         let fnat = recovered.len() as f64 / self.native_contacts.len() as f64;
         let dockq =
-            (fnat + 1.0 / (1.0 + (irmsd / 1.5).powi(2)) + 1.0 / (1.0 + (lrmsd / 8.5).powi(2))) / 3.0;
+            (fnat + 1.0 / (1.0 + (irmsd / 1.5).powi(2)) + 1.0 / (1.0 + (lrmsd / 8.5).powi(2)))
+                / 3.0;
 
         DockQMetrics {
             fnat,
@@ -381,6 +418,17 @@ fn main() {
     let mut csv_path: Option<String> = std::env::var("BENCH_CSV_OUT").ok();
     let mut dump_poses_dir: Option<PathBuf> = None;
     let mut score_lua: Option<PathBuf> = None;
+    let mut rec_anm_modes = 0usize;
+    let mut max_conformers = 8usize;
+    let mut rec_anm_rmsd = 1.5f64;
+    let mut lig_anm_modes = 0usize;
+    let mut lig_anm_rmsd = 1.0f64;
+    let mut top_per_rotation = 1usize;
+    let mut secondary_peaks = 1usize;
+    let mut max_hits = 2000usize;
+    let mut adaptive_sampling = true;
+    let mut diverse_clusters = false;
+    let mut audit_sampling: Option<PathBuf> = None;
     let mut filters: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -430,12 +478,56 @@ fn main() {
                 csv_path = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--diverse-clusters" => {
+                diverse_clusters = true;
+                i += 1;
+            }
+            "--audit-sampling" if i + 1 < args.len() => {
+                audit_sampling = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--dump-poses" if i + 1 < args.len() => {
                 dump_poses_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--score-lua" if i + 1 < args.len() => {
                 score_lua = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--rec-anm-modes" if i + 1 < args.len() => {
+                rec_anm_modes = args[i + 1].parse().expect("invalid --rec-anm-modes");
+                i += 2;
+            }
+            "--max-conformers" if i + 1 < args.len() => {
+                max_conformers = args[i + 1].parse().expect("invalid --max-conformers");
+                i += 2;
+            }
+            "--rec-anm-rmsd" if i + 1 < args.len() => {
+                rec_anm_rmsd = args[i + 1].parse().expect("invalid --rec-anm-rmsd");
+                i += 2;
+            }
+            "--lig-anm-modes" if i + 1 < args.len() => {
+                lig_anm_modes = args[i + 1].parse().expect("invalid --lig-anm-modes");
+                i += 2;
+            }
+            "--lig-anm-rmsd" if i + 1 < args.len() => {
+                lig_anm_rmsd = args[i + 1].parse().expect("invalid --lig-anm-rmsd");
+                i += 2;
+            }
+            "--top-per-rotation" if i + 1 < args.len() => {
+                top_per_rotation = args[i + 1].parse().expect("invalid --top-per-rotation");
+                i += 2;
+            }
+            "--secondary-peaks" if i + 1 < args.len() => {
+                secondary_peaks = args[i + 1].parse().expect("invalid --secondary-peaks");
+                i += 2;
+            }
+            "--max-hits" if i + 1 < args.len() => {
+                max_hits = args[i + 1].parse().expect("invalid --max-hits");
+                i += 2;
+            }
+            "--adaptive-sampling" if i + 1 < args.len() => {
+                adaptive_sampling = args[i + 1].parse().expect("invalid --adaptive-sampling");
                 i += 2;
             }
             other if !other.starts_with('-') => {
@@ -481,8 +573,18 @@ fn main() {
 
     let mut cfg = PpiDockConfig::default();
     cfg.mode = mode;
+    cfg.diverse_pocket_clusters = diverse_clusters || cfg.diverse_pocket_clusters;
     cfg.ablation = ablation;
     cfg.custom_score_lua = score_lua;
+    cfg.rec_anm_modes = rec_anm_modes;
+    cfg.max_conformers = max_conformers.max(1);
+    cfg.rec_anm_rmsd = rec_anm_rmsd.max(0.0);
+    cfg.lig_anm_modes = lig_anm_modes;
+    cfg.lig_anm_rmsd = lig_anm_rmsd.max(0.0);
+    cfg.grid.top_per_rotation = top_per_rotation.max(1);
+    cfg.grid.secondary_peaks = secondary_peaks;
+    cfg.grid.max_hits = max_hits.max(100);
+    cfg.adaptive_sampling.enabled = adaptive_sampling;
     cfg.num_rotations = so3_n;
     if so3_n <= 12_000 {
         cfg.zoom_top_k = 150;
@@ -505,12 +607,34 @@ fn main() {
     });
 
     println!(
-        "=== BM5.5 Unbound-Unbound Full Benchmark (n={}, mode={}, ablation={}, SO3={}) ===",
-        pdbs.len(), mode_str, abl_label, cfg.num_rotations
+        "=== BM5.5 Unbound-Unbound Full Benchmark (n={}, mode={}, ablation={}, SO3={}, adaptive={}, top={}, sec={}, hits={}, rec_anm={}, conf={}, lig_anm={}) ===",
+        pdbs.len(),
+        mode_str,
+        abl_label,
+        cfg.num_rotations,
+        cfg.adaptive_sampling.enabled,
+        cfg.grid.top_per_rotation,
+        cfg.grid.secondary_peaks,
+        cfg.grid.max_hits,
+        cfg.rec_anm_modes,
+        cfg.max_conformers,
+        cfg.lig_anm_modes
     );
     println!(
         "{:<6} {:>6} {:>7} {:>7} {:>8} {:>8} {:>8} {:>8} {:>6} {:>6} {:>8} {:>8} {:>7}",
-        "PDB", "Regime", "RecN", "LigN", "Top1DQ", "Top5DQ", "Top10DQ", "Best50", "BestRk", "AccRk", "BestLRM", "SASA", "Time(s)"
+        "PDB",
+        "Regime",
+        "RecN",
+        "LigN",
+        "Top1DQ",
+        "Top5DQ",
+        "Top10DQ",
+        "Best50",
+        "BestRk",
+        "AccRk",
+        "BestLRM",
+        "SASA",
+        "Time(s)"
     );
 
     let scramble_q = qnormalize([0.35, -0.62, 0.51, -0.48]);
@@ -574,15 +698,257 @@ fn main() {
         let lig_u = PpiProtein::from_atoms(lig_atoms).unwrap();
 
         let route = route_ppi_regime(&rec_u, &lig_u);
+        let plan = if matches!(route.regime, PpiRegime::PocketBalanced) {
+            plan_pocket_sampling(&rec_u, &lig_u, &cfg)
+        } else {
+            plan_fft_sampling(&rec_u, &lig_u, route.regime, &cfg)
+        };
+        println!(
+            "PLAN {:<6} profile={} pilot={} complexity={:.3} rotations={} top={} secondary={} hits={} zoom_top={} zoom_deg={:.2} clusters={} refine={} semi={} reason={}",
+            pdb,
+            plan.profile
+                .map_or("general", PocketSamplingProfile::short_label),
+            plan.pilot_required,
+            plan.complexity_score,
+            plan.rotations,
+            plan.top_per_rotation,
+            plan.secondary_peaks,
+            plan.max_hits,
+            plan.zoom_top_k,
+            plan.zoom_angle_deg,
+            plan.max_clusters,
+            plan.refine_top_n,
+            plan.semi_flex_top_n,
+            plan.reason
+        );
+        if let Some(dir) = &audit_sampling {
+            cfg.dump_features = Some(dir.join(format!("{pdb}.jsonl")));
+        }
         let t0 = Instant::now();
         let poses = dock_protein_protein(&rec_u, &lig_u, &cfg);
         let dt = t0.elapsed().as_secs_f64();
 
+        // Native coordinates are used only after the blind search. Measure the pool
+        // before clustering/refinement, not just the final ranked output.
+        if let Some(path) = &cfg.dump_features {
+            let path = path.with_extension("jsonl.fft.jsonl");
+            if path.is_file() {
+                use std::io::BufRead;
+                #[derive(serde::Deserialize)]
+                struct Hit {
+                    source: String,
+                    q: [f64; 4],
+                    translation: Vec3,
+                }
+                #[derive(Default)]
+                struct Pool {
+                    n: usize,
+                    near: usize,
+                    // Best unmodified hit (LRMSD, quaternion, translation).
+                    best: Option<(f64, [f64; 4], Vec3)>,
+                    // Pare away translation error only: no rotation or refit.
+                    centered: Option<(f64, f64, f64)>, // centered LRMSD, centroid error, actual LRMSD
+                }
+                let mut centers = Vec::new();
+                let mut probe: Option<(f64, [f64; 4], Vec3)> = None;
+                let points: Vec<_> = eval_ctx
+                    .lig_ca_pairs
+                    .iter()
+                    .map(|&(ui, _)| lig_u.atoms[ui].pos)
+                    .collect();
+                let mut pools = std::collections::BTreeMap::new();
+                for line in std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines() {
+                    let hit: Hit = serde_json::from_str(&line.unwrap()).unwrap();
+                    let coords = transform_coords(&points, lig_u.centroid, hit.q, hit.translation);
+                    let sum: f64 = coords
+                        .iter()
+                        .zip(&eval_ctx.lig_ca_pairs)
+                        .map(|(&p, &(_, bi))| dist_sqr(p, eval_ctx.lig_b_coords[bi]))
+                        .sum();
+                    let lrmsd = (sum / points.len() as f64).sqrt();
+                    let mut shift = [0.0; 3];
+                    for (p, &(_, bi)) in coords.iter().zip(&eval_ctx.lig_ca_pairs) {
+                        for j in 0..3 {
+                            shift[j] += p[j] - eval_ctx.lig_b_coords[bi][j];
+                        }
+                    }
+                    let shift2 = shift
+                        .iter()
+                        .map(|v| (v / points.len() as f64).powi(2))
+                        .sum::<f64>();
+                    let centered = (lrmsd.powi(2) - shift2).max(0.0).sqrt();
+                    if hit.source == "cluster_center" {
+                        centers.push((hit.q, hit.translation));
+                    }
+                    if hit.source == "fft" && probe.as_ref().is_none_or(|(b, _, _)| centered < *b) {
+                        let target = std::array::from_fn(|j| {
+                            hit.translation[j] - shift[j] / points.len() as f64
+                        });
+                        probe = Some((centered, hit.q, target));
+                    }
+                    let pool = pools.entry(hit.source).or_insert_with(Pool::default);
+                    pool.n += 1;
+                    pool.near += usize::from(lrmsd <= 10.0);
+                    if pool.best.is_none_or(|b| lrmsd < b.0) {
+                        pool.best = Some((lrmsd, hit.q, hit.translation));
+                    }
+                    if pool
+                        .centered
+                        .is_none_or(|b| centered < b.0 || (centered == b.0 && lrmsd < b.2))
+                    {
+                        pool.centered = Some((centered, shift2.sqrt(), lrmsd));
+                    }
+                }
+                // Post hoc only: replay the most native-like retained orientation.
+                // Compare legal separated translations at multiple depths on the same grid.
+                if let Some((centered, q, target)) =
+                    probe.filter(|_| cfg.mode == PpiDockMode::Auto && cfg.rec_anm_modes == 0)
+                {
+                    let masked = if cfg.auto_antibody_cdr {
+                        detect_antibody_cdr_residues(&rec_u)
+                            .map(|r| rec_u.clone().with_active_residues(&r))
+                    } else {
+                        None
+                    };
+                    let grid = if masked.is_some() {
+                        cfg.grid.clone()
+                    } else {
+                        route
+                            .regime
+                            .apply_to_grid_with_config(&cfg.grid, &cfg.router)
+                    };
+                    grid_fft::inspect_translation_grid(
+                        masked.as_ref().unwrap_or(&rec_u),
+                        &lig_u,
+                        q,
+                        &grid,
+                        |values, n, h| {
+                            // Every voxel in this sphere yields matched-CA LRMSD <= 10 Å
+                            // for this orientation; centered error cannot be removed by translation.
+                            let mut best = f32::NEG_INFINITY;
+                            let mut count = 0;
+                            for (i, &v) in values.iter().enumerate() {
+                                let ijk = [i / (n * n), i / n % n, i % n];
+                                let pos = std::array::from_fn(|j| {
+                                    rec_u.centroid[j] + (ijk[j] as f64 - (n / 2) as f64) * h
+                                });
+                                if dist_sqr(pos, target) + centered * centered <= 100.0 {
+                                    best = best.max(v);
+                                    count += 1;
+                                }
+                            }
+                            if count > 0 {
+                                let rank = 1 + values.iter().filter(|&&s| s > best).count();
+                                println!(
+                                    "GRID {pdb} near_voxels={count} best_near_score={:.3} best_near_voxel_rank={rank}/{}",
+                                    best as f64 / values.len() as f64,
+                                    values.len()
+                                );
+                            } else {
+                                println!("GRID {pdb} near_voxels=0");
+                            }
+                        },
+                    );
+                    for k in [4, 16, 64] {
+                        let peaks = fft_global_search(
+                            masked.as_ref().unwrap_or(&rec_u),
+                            &lig_u,
+                            &[q],
+                            &FftGridConfig {
+                                top_per_rotation: k,
+                                max_hits: k,
+                                ..grid.clone()
+                            },
+                        );
+                        if let Some((idx, distance)) = peaks
+                            .iter()
+                            .map(|h| dist_sqr(h.translation, target).sqrt())
+                            .enumerate()
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                        {
+                            println!(
+                                "TRANSLATION {pdb} k={k} retained={} closest_peak_rank={} shift={distance:.2} lrmsd={:.2}",
+                                peaks.len(),
+                                idx + 1,
+                                centered.hypot(distance)
+                            );
+                        }
+                    }
+                }
+                let all_points: Vec<_> = lig_u.atoms.iter().map(|a| a.pos).collect();
+                for (source, pool) in pools {
+                    let (best, q, t) = pool.best.unwrap();
+                    let raw = eval_ctx.eval(&transform_coords(&all_points, lig_u.centroid, q, t));
+                    if source == "fft" {
+                        // Replay greedy removal in center-selection order, using the same
+                        // ligand CA set and direct (not superposed) RMSD as cluster_hits.
+                        let ca: Vec<_> = if lig_u.ca_indices.is_empty() {
+                            lig_u.atoms.iter().step_by(4).map(|a| a.pos).collect()
+                        } else {
+                            lig_u
+                                .ca_indices
+                                .iter()
+                                .map(|&i| lig_u.atoms[i].pos)
+                                .collect()
+                        };
+                        let candidate = transform_coords(&ca, lig_u.centroid, q, t);
+                        let mut first = None;
+                        let mut nearest_shift = f64::INFINITY;
+                        let population_seats = if diverse_clusters && plan.profile.is_some() {
+                            plan.max_clusters - plan.max_clusters / 5
+                        } else {
+                            plan.max_clusters
+                        };
+                        for (i, &(cq, ct)) in centers.iter().enumerate() {
+                            if i < population_seats {
+                                nearest_shift = nearest_shift.min(dist_sqr(ct, t).sqrt());
+                            }
+                            let other = transform_coords(&ca, lig_u.centroid, cq, ct);
+                            let d = (other
+                                .iter()
+                                .zip(&candidate)
+                                .map(|(&a, &b)| dist_sqr(a, b))
+                                .sum::<f64>()
+                                / ca.len() as f64)
+                                .sqrt();
+                            if first.is_none() && d <= cfg.cluster_rmsd {
+                                first = Some((i + 1, d));
+                            }
+                        }
+                        println!(
+                            "SELECTION {pdb} population_seats={population_seats} first_cover={first:?} nearest_population_translation={nearest_shift:.2} radius={:.2}",
+                            cfg.cluster_rmsd
+                        );
+                    }
+                    let (centered, shift, actual) = pool.centered.unwrap();
+                    println!(
+                        "POOL {pdb} {source} n={} lrmsd_le_10={} best_lrmsd={best:.2} at_best_dockq={:.3} is_center={} best_centered={centered:.2} at_centered_shift={shift:.2} at_centered_lrmsd={actual:.2}",
+                        pool.n,
+                        pool.near,
+                        raw.dockq,
+                        centers.contains(&(q, t))
+                    );
+                }
+            }
+        }
+
         let metrics: Vec<DockQMetrics> = poses.iter().map(|p| eval_ctx.eval(&p.coords)).collect();
         let dq1 = metrics.first().map_or(0.0, |m| m.dockq);
-        let dq5 = metrics.iter().take(5).map(|m| m.dockq).fold(0.0f64, f64::max);
-        let dq10 = metrics.iter().take(10).map(|m| m.dockq).fold(0.0f64, f64::max);
-        let best50 = metrics.iter().take(50).map(|m| m.dockq).fold(0.0f64, f64::max);
+        let dq5 = metrics
+            .iter()
+            .take(5)
+            .map(|m| m.dockq)
+            .fold(0.0f64, f64::max);
+        let dq10 = metrics
+            .iter()
+            .take(10)
+            .map(|m| m.dockq)
+            .fold(0.0f64, f64::max);
+        let best50 = metrics
+            .iter()
+            .take(50)
+            .map(|m| m.dockq)
+            .fold(0.0f64, f64::max);
         let best_all = metrics.iter().map(|m| m.dockq).fold(0.0f64, f64::max);
         let best_rk = metrics
             .iter()
@@ -593,18 +959,36 @@ fn main() {
             .iter()
             .position(|m| m.dockq >= 0.23)
             .map_or_else(|| "-".to_string(), |idx| (idx + 1).to_string());
-        let best_lrmsd = metrics.iter().take(10).map(|m| m.lrmsd).fold(f64::MAX, f64::min);
+        let best_lrmsd = metrics
+            .iter()
+            .take(10)
+            .map(|m| m.lrmsd)
+            .fold(f64::MAX, f64::min);
         let sasa1 = poses.first().map_or(0.0, |p| p.buried_sasa);
 
         total += 1;
         sum_time += dt;
-        if dq1 >= 0.23 { t1_acc += 1; }
-        if dq5 >= 0.23 { t5_acc += 1; }
-        if dq10 >= 0.23 { t10_acc += 1; }
-        if best50 >= 0.23 { b50_acc += 1; }
-        if dq1 >= 0.49 { t1_med += 1; }
-        if dq5 >= 0.49 { t5_med += 1; }
-        if dq10 >= 0.49 { t10_med += 1; }
+        if dq1 >= 0.23 {
+            t1_acc += 1;
+        }
+        if dq5 >= 0.23 {
+            t5_acc += 1;
+        }
+        if dq10 >= 0.23 {
+            t10_acc += 1;
+        }
+        if best50 >= 0.23 {
+            b50_acc += 1;
+        }
+        if dq1 >= 0.49 {
+            t1_med += 1;
+        }
+        if dq5 >= 0.49 {
+            t5_med += 1;
+        }
+        if dq10 >= 0.49 {
+            t10_med += 1;
+        }
 
         println!(
             "{:<6} {:>6} {:>7} {:>7} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>6} {:>6} {:>8.2} {:>8.0} {:>7.2}",
@@ -633,7 +1017,9 @@ fn main() {
                 .iter()
                 .enumerate()
                 .max_by(|a, b| a.1.dockq.total_cmp(&b.1.dockq))
-                .map_or((0, 0.0, 999.0, 999.0), |(idx, m)| (idx, m.fnat, m.irmsd, m.lrmsd));
+                .map_or((0, 0.0, 999.0, 999.0), |(idx, m)| {
+                    (idx, m.fnat, m.irmsd, m.lrmsd)
+                });
             writeln!(
                 f,
                 "{},{},{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{},{:.4},{:.3},{:.3},{:.1},{:.2}",
@@ -669,19 +1055,24 @@ fn main() {
         println!("--- Summary ({total} Unbound BM5.5 complexes) ---");
         println!(
             "Acceptable (DockQ >= 0.23): Top-1 {t1_acc}/{total} ({:.1}%), Top-5 {t5_acc}/{total} ({:.1}%), Top-10 {t10_acc}/{total} ({:.1}%), Top-50 {b50_acc}/{total} ({:.1}%)",
-            pct(t1_acc), pct(t5_acc), pct(t10_acc), pct(b50_acc)
+            pct(t1_acc),
+            pct(t5_acc),
+            pct(t10_acc),
+            pct(b50_acc)
         );
         println!(
             "Medium     (DockQ >= 0.49): Top-1 {t1_med}/{total} ({:.1}%), Top-5 {t5_med}/{total} ({:.1}%), Top-10 {t10_med}/{total} ({:.1}%)",
-            pct(t1_med), pct(t5_med), pct(t10_med)
+            pct(t1_med),
+            pct(t5_med),
+            pct(t10_med)
         );
         println!("Mean wall time: {:.2} s/complex", sum_time / (total as f64));
     }
 }
 
 const AA_3: [&str; 21] = [
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
-    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "UNK",
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET",
+    "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "UNK",
 ];
 
 fn write_pdb_atoms<W: Write>(
@@ -695,7 +1086,11 @@ fn write_pdb_atoms<W: Write>(
         let resn = AA_3.get(a.aa_idx as usize).copied().unwrap_or("UNK");
         let ch = ((chain_base - b'A' + (a.chain_idx as u8 % 10)) % 26 + b'A') as char;
         let resseq = ((a.residue_idx % 9999) + 1) as usize;
-        let elem = a.atom_name.chars().find(|c| c.is_ascii_alphabetic()).unwrap_or('C');
+        let elem = a
+            .atom_name
+            .chars()
+            .find(|c| c.is_ascii_alphabetic())
+            .unwrap_or('C');
         let aname = if a.atom_name.len() < 4 {
             format!(" {:<3}", a.atom_name)
         } else {

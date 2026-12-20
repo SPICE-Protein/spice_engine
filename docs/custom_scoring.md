@@ -1,117 +1,106 @@
-# Custom Scoring Functions for Docking
+# Custom PPI scoring with Lua
 
-SPICE Engine supports Lua-based custom scoring functions for protein-protein docking. This lets you override or extend the built-in composite scoring without recompiling the engine.
+SPICE Engine can replace the built-in protein-protein docking ranking score with a Lua function. Lua runs after FFT search, clustering, physical refinement, and interface feature calculation.
 
-Requires the `lua-scoring` feature:
+Build the feature with:
+
 ```bash
 cargo build --release --features lua-scoring
 ```
 
----
+The Python docking bindings still require the Python feature as well:
 
-## 1. How It Works
-
-After the built-in refinement pipeline produces poses and computes 20 physics features per pose, your Lua script's `score(p, ctx)` function is called once per pose. Its return value replaces the built-in ranking score. Lower scores rank higher (better binding predicted).
-
-The pipeline:
-```
-SO(3) rotation sampling
-    → 3D FFT translation scan
-    → ClusPro clustering
-    → 6-DOF BFGS refinement
-    → GB-OBC2 / CH-pi / SASA computation
-    → score(p, ctx)   ← your function called here
-    → ranked output
+```bash
+cargo build --release --features python,lua-scoring
 ```
 
----
+## Where Lua runs
 
-## 2. The Scoring Function Contract
+```text
+FFT / SO(3)
+  -> translation peaks
+  -> clustering
+  -> 6-DOF refinement
+  -> SASA / electrostatics / MJ / ACE / SOTA / CH-pi
+  -> score(p, ctx)        # Lua runs here
+  -> final ranking
+```
 
-Your script must define a function named `score` that accepts two Lua table arguments and returns a single number:
+Lua changes ranking only. It does not create new docking poses or change the FFT search. The function must be named `score`, accept `(p, ctx)`, and return one finite number. Lower values rank earlier.
 
 ```lua
 function score(p, ctx)
-    -- p: pose features (20 physics fields)
-    -- ctx: complex-level context (7 fields)
-    -- return: a scalar (lower = better rank)
     return 0.80 * p.vina_inter + 0.20 * p.mj_energy
 end
 ```
 
-The script is loaded once per docking run, then `score` is called once per pose.
+## Pose fields: `p`
 
----
-
-## 3. Pose Features (`p`)
-
-All fields are numbers (`f64`) except `unsat_polar`, `arom_pro`, `interface_contacts`, `polar_contacts`, `clashes`, and `cluster_size`, which are integers.
-
-| Field | Type | Description |
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `p.vina_inter` | float | Vina inter-molecular component (kcal/mol) |
-| `p.elec_kcal` | float | Electrostatic binding energy (kcal/mol) |
-| `p.gbsa_pol` | float | GB-OBC2 polar solvation term (kcal/mol) |
-| `p.vdw_rep` | float | vdW repulsion term |
-| `p.ace_desolv` | float | ACE atomic contact energy desolvation |
-| `p.mj_energy` | float | Miyazawa-Jernigan pairwise statistical energy |
-| `p.sota_pair` | float | SOTA pairwise interface energy |
-| `p.lk_desolv` | float | Lazaridis-Karplus desolvation |
-| `p.unsat_polar` | int | Number of unsatisfied polar atoms at interface |
-| `p.packing_density` | float | Interface packing density |
-| `p.ch_pi` | float | CH-pi interaction score |
-| `p.arom_pro` | int | Aromatic-proline contact count |
-| `p.buried_sasa` | float | Buried solvent-accessible surface area (Å²) |
-| `p.interface_contacts` | int | Total heavy-atom contacts across interface |
-| `p.polar_contacts` | int | Polar (H-bond donor/acceptor) contacts |
-| `p.clashes` | int | Steric clashes at interface |
-| `p.hotspot_score` | float | Computed hotspot contribution |
-| `p.cluster_size` | int | ClusPro cluster size (larger = wider funnel) |
-| `p.ab_asym` | float | Antibody CDR asymmetry score (0 for non-antibody) |
-| `p.fft_score` | float | Raw FFT translation scan score |
+| `vina_inter` | number | Vina intermolecular energy, kcal/mol |
+| `elec_kcal` | number | Screened electrostatic interface energy |
+| `gbsa_pol` | number | GB-OBC2 polar binding term |
+| `vdw_rep` | number | Soft repulsive vdW overlap term |
+| `ace_desolv` | number | ACE desolvation score |
+| `mj_energy` | number | Miyazawa-Jernigan residue-pair energy |
+| `sota_pair` | number | SOTA pairwise interface energy |
+| `lk_desolv` | number | Lazaridis-Karplus desolvation |
+| `unsat_polar` | integer | Unsatisfied polar interface atoms |
+| `packing_density` | number | Interface packing density |
+| `ch_pi` | number | CH-pi interaction score |
+| `arom_pro` | integer | Aromatic-proline contact count |
+| `buried_sasa` | number | Buried SASA in Å² |
+| `interface_contacts` | integer | Heavy-atom interface contacts |
+| `polar_contacts` | integer | Favorable polar contacts |
+| `clashes` | integer | Severe steric clashes |
+| `hotspot_score` | number | Hotspot interface score |
+| `cluster_size` | integer | FFT/ClusPro cluster population |
+| `ab_asym` | number | Antibody CDR asymmetry score |
+| `fft_score` | number | Raw FFT complementarity score |
+| `rec_interface_residues` | integer | Receptor interface residue count |
+| `lig_interface_residues` | integer | Ligand interface residue count |
+| `rec_interface_coverage` | number | Receptor interface coverage |
+| `lig_interface_coverage` | number | Ligand interface coverage |
+| `interface_compactness` | number | Interface compactness |
+| `polar_fraction` | number | Polar contacts divided by interface contacts |
+| `clash_fraction` | number | Clash fraction |
+| `interface_centroid_dist` | number | Interface centroid distance |
+| `interface_reorg_proxy` | number | Local interface reorganization proxy |
 
----
+Typical direction conventions:
 
-## 4. Complex Context (`ctx`)
+- Energies such as `vina_inter`, `elec_kcal`, `gbsa_pol`, `mj_energy`, `ace_desolv`, and `sota_pair` are commonly favorable when more negative.
+- `buried_sasa`, `polar_contacts`, `hotspot_score`, and `cluster_size` may be useful when larger, but should be balanced against clashes and overburial.
+- `clashes`, `clash_fraction`, and `unsat_polar` should normally be penalized.
+- `fft_score` is a search-stage complementarity score, not a calibrated binding free energy.
 
-| Field | Type | Description |
+## Context fields: `ctx`
+
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `ctx.regime` | string | Routing regime: `"Elec"`, `"Hyd"`, or `"Bal"` |
-| `ctx.rec_n` | int | Receptor atom count |
-| `ctx.lig_n` | int | Ligand atom count |
-| `ctx.is_small_lig` | bool | Ligand has fewer than 500 atoms |
-| `ctx.elec_complementarity` | float | Surface electrostatic complementarity score |
-| `ctx.hydro_synergy` | float | Surface hydrophobic complementarity score |
-| `ctx.pocket_dominance` | float | Fraction of interface near receptor pocket |
+| `regime` | string | Routing regime: `Elec`, `Hyd`, or `Bal` |
+| `rec_n` | integer | Receptor atom count |
+| `lig_n` | integer | Ligand atom count |
+| `is_small_lig` | boolean | Whether the ligand has fewer than 500 atoms |
+| `elec_complementarity` | number | Surface electrostatic complementarity |
+| `hydro_synergy` | number | Surface hydrophobic complementarity |
+| `pocket_dominance` | number | Pocket dominance from the router |
+| `rec_anm_modes` | integer | Receptor ANM mode count |
+| `max_conformers` | integer | Maximum receptor conformer count |
+| `rec_anm_rmsd` | number | Target receptor ANM RMSD in Å |
+| `lig_anm_modes` | integer | Ligand ANM mode count |
+| `lig_anm_rmsd` | number | Target ligand ANM RMSD in Å |
 
-Regimes:
-- `"Elec"`: Electrostatic-favored interface (charge-charge driven)
-- `"Hyd"`: Hydrophobic-patch interface
-- `"Bal"`: Balanced (pocket-dominant or antibody-antigen)
+The route values mean:
 
----
+- `Elec`: electrostatic-favored interface.
+- `Hyd`: hydrophobic-patch interface.
+- `Bal`: PocketBalanced or balanced interface.
 
-## 5. Example Scripts
-
-### 5.1 Simple Linear Combination
+## Example: robust balanced score
 
 ```lua
--- simple.lua: basic linear combination
-function score(p, ctx)
-    return 0.80 * p.vina_inter
-         + 0.20 * p.mj_energy
-         + 0.15 * p.elec_kcal
-         - 0.004 * p.buried_sasa
-         - 1.20 * p.hotspot_score
-end
-```
-
-### 5.2 Regime-Aware Scoring
-
-This mirrors the built-in scoring but with custom weights:
-
-```lua
--- regime_aware.lua
 local function clamp(x, lo, hi)
     if x < lo then return lo end
     if x > hi then return hi end
@@ -119,137 +108,142 @@ local function clamp(x, lo, hi)
 end
 
 function score(p, ctx)
-    local sasa_eff = math.min(p.buried_sasa, 2200.0)
-    local underburial = (p.buried_sasa < 350.0)
-                        and 0.02 * (350.0 - p.buried_sasa)
-                        or 0.0
+    if p.clashes > 5 then
+        return 1.0e9
+    end
+
+    local sasa = math.min(p.buried_sasa, 2200.0)
+    local underburial = 0.0
+    if p.buried_sasa < 350.0 then
+        underburial = 0.02 * (350.0 - p.buried_sasa)
+    end
 
     local base = 0.80 * p.vina_inter
                + 0.05 * clamp(p.gbsa_pol, -60.0, 60.0)
                + 0.15 * clamp(p.elec_kcal, -40.0, 40.0)
                + 0.20 * p.mj_energy
+               + 0.05 * p.ace_desolv
                + 0.20 * p.vdw_rep
                - 0.35 * p.polar_contacts
                - 0.04 * p.interface_contacts
                - 1.20 * p.hotspot_score
-               - 0.004 * sasa_eff
+               - 0.004 * sasa
+               - 0.80 * p.interface_compactness
+               - 0.10 * p.polar_fraction
+               + 4.0 * p.clash_fraction
                + underburial
 
     if ctx.regime == "Elec" then
         return base + 0.10 * p.sota_pair - 1.50 * p.packing_density
     elseif ctx.regime == "Hyd" then
         return base + 0.10 * p.sota_pair - 2.00 * p.packing_density + 0.50 * p.ch_pi
-    else  -- Bal
-        return base + 0.08 * p.sota_pair - 1.00 * p.packing_density
+    else
+        return base + 0.08 * p.sota_pair
+                    - 1.00 * p.packing_density
                     - 0.03 * math.min(p.cluster_size, 30)
                     + p.ab_asym
     end
 end
 ```
 
-### 5.3 Hotspot-Penalty Script
+## Example: unbound-aware scoring
 
-For targets where known hotspot residues should anchor the prediction:
-
-```lua
--- hotspot_focus.lua: penalize poses not covering known hotspots
-function score(p, ctx)
-    -- Heavy penalty for missed hotspots
-    local hotspot_pen = (p.hotspot_score < 0.3) and 5.0 or 0.0
-
-    return 0.80 * p.vina_inter
-         + 0.20 * p.mj_energy
-         - 1.50 * p.hotspot_score
-         - 0.004 * p.buried_sasa
-         + hotspot_pen
-end
-```
-
-### 5.4 Clash-Filtered Scoring
-
-Discard poses with severe clashes:
+For unbound docking, avoid rewarding a flexible branch only because it has a lower raw energy. Use interface quality and a mild reorganization penalty:
 
 ```lua
--- clash_free.lua: assign a large penalty to clashing poses
 function score(p, ctx)
-    if p.clashes > 5 then
-        return 1e9  -- Push to end of ranking
+    local deformation = 0.0
+    if ctx.rec_anm_modes > 0 then
+        deformation = 0.15 * math.max(p.interface_reorg_proxy, 0.0)
     end
+
+    local clash_penalty = 3.0 * p.clash_fraction + 0.5 * p.unsat_polar
+    local contact_bonus = -0.03 * p.interface_contacts
+    local burial_bonus = -0.004 * math.min(p.buried_sasa, 2200.0)
+
     return 0.80 * p.vina_inter
          + 0.20 * p.mj_energy
-         - 0.004 * p.buried_sasa
+         + 0.15 * p.elec_kcal
+         + 0.05 * p.gbsa_pol
+         + contact_bonus
+         + burial_bonus
+         + clash_penalty
+         + deformation
 end
 ```
 
-The example scripts shipped with the engine are in `examples/ppi_score_example.lua` and `examples/ppi_score_tuned.lua`.
+Keep the rigid baseline in the docking configuration. Lua should rank the candidate pool; it should not be used to hide a weak search or compensate for a missing receptor conformer.
 
----
-
-## 6. Using a Custom Script
-
-### Python
+## Use from Python
 
 ```python
-import spice_engine as se
-
 result = se.dock_protein_protein(
-    "receptor.cif",
-    "receptor_chain",
-    "ligand.cif",
-    "ligand_chain",
-    custom_score_lua="custom_score.lua",   # path to your Lua file
+    partner_a,
+    partner_b,
+    receptor_chain="A",
+    ligand_chain="B",
+    num_rotations=54000,
+    max_clusters=50,
+    refine_steps=60,
+    score_lua="examples/ppi_score_tuned.lua",
+    dump_features="run_features.jsonl",
 )
 ```
 
-### TUI / .secs
+The exact Python keyword is `score_lua`. The feature file is optional and is useful for offline analysis.
+
+## Use from the TUI
 
 ```text
-dock_ppi partner.cif chain=B rotations=70000 score_lua=custom_score.lua
+dock_ppi partner_a.cif chain=A partner_b.cif chain=B \
+  rotations=54000 clusters=50 refine=60 \
+  score_lua=examples/ppi_score_tuned.lua \
+  dump=run_features.jsonl
 ```
 
-### Rust
+## Use from Rust
 
 ```rust
+use std::path::PathBuf;
+use spice_engine::dock::ppi::{PpiDockConfig, dock_protein_protein};
+
 let mut cfg = PpiDockConfig::default();
-cfg.custom_score_lua = Some(PathBuf::from("custom_score.lua"));
-let poses = dock_protein_protein(&rec, &lig, &cfg);
+cfg.custom_score_lua = Some(PathBuf::from("score.lua"));
+cfg.dump_features = Some(PathBuf::from("features.jsonl"));
+let poses = dock_protein_protein(&receptor, &ligand, &cfg);
 ```
 
----
+## Feature dump and offline analysis
 
-## 7. Debugging Scripts
+When `dump_features` is set, SPICE writes JSONL records containing:
 
-Errors from Lua appear as panics in release, or as Python `ValueError` from the Python API. Test your script with a minimal case first:
+- one `context` record with routing and flexibility metadata;
+- one `pose` record per retained pose;
+- the complete Lua-visible feature table;
+- pose coordinates and ranking metadata.
+
+This makes it possible to compare weight changes without rerunning FFT search. A feature dump is a record of the retained candidate pool; it is not a replacement for evaluating new search or refinement settings.
+
+## Failure handling
+
+- Missing `score` function: the run fails with a script-load error.
+- Lua runtime error: the run fails with the script error and pose context.
+- Non-finite or invalid returned values: do not use them as a ranking signal; validate your script with a small test run first.
+- Misspelled fields: Lua receives `nil`, which commonly causes an arithmetic error. Check the field tables above.
+
+A minimal validation script is:
 
 ```lua
--- test.lua: print all features for the first pose
 function score(p, ctx)
-    -- Uncomment to dump features (only practical in headless/REPL mode)
-    -- print("vina="..p.vina_inter.." elec="..p.elec_kcal.." sasa="..p.buried_sasa)
+    assert(p.vina_inter ~= nil)
+    assert(ctx.regime ~= nil)
     return p.vina_inter
 end
 ```
 
-Common mistakes:
-- Misspelling a feature name: Lua returns `nil`, arithmetic with `nil` returns `NaN`, which sorts to the end of the pose list rather than erroring
-- Missing `function score(p, ctx)` definition: the engine raises an error on script load
-- Returning `nil` instead of a number: becomes a Lua runtime error mid-run
+## Shipped examples
 
----
+- [`examples/ppi_score_tuned.lua`](../examples/ppi_score_tuned.lua): empirical PPI score with regime-specific terms and interface geometry.
+- [`examples/pmi_score_example.lua`](../examples/pmi_score_example.lua): Lua scoring example for the installed scoring interface.
 
-## 8. Feature Quick Reference
-
-Lower values of these features generally indicate better binding:
-
-| Feature | Favorable direction | Note |
-| --- | --- | --- |
-| `vina_inter` | Negative | Main binding energy term |
-| `elec_kcal` | Negative | Favorable for charge complementarity |
-| `gbsa_pol` | Negative | Polar solvation; often penalizes burial |
-| `mj_energy` | Negative | Statistical residue-residue preference |
-| `ace_desolv` | Negative | Atomic desolvation |
-| `buried_sasa` | Large (Å²) | More burial = tighter interface |
-| `hotspot_score` | Large | Weight on predicted hotspot residues |
-| `clashes` | 0 | Steric violations |
-| `polar_contacts` | Moderate | H-bonds at interface |
-| `cluster_size` | Large | Broad funnel = more robust prediction |
+Use the tuned script as a starting point, then validate changes against a held-out benchmark. Do not tune weights and evaluate on the same native complexes without keeping a separate validation set.

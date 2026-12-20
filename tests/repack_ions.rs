@@ -96,7 +96,6 @@ fn repack_matches_fresh_salt_counts_and_is_stable() {
         let mm = MmCif::load(Path::new("data/test/2LYZ.cif")).expect("load 2LYZ");
         wt_input_from_cif(&mm)
     };
-    let dev = ComputationDevice::Cpu;
     let params = FfParamSet::new_amber().expect("amber");
     let opts = BuildOptions {
         env: EnvParams::new(7.0, 300.0, 0.0, 0.30),

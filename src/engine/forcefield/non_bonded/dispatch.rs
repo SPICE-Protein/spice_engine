@@ -1,3 +1,6 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use std::cell::RefCell;
 
 use super::*;

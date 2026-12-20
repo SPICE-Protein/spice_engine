@@ -13,6 +13,50 @@ use spice_engine::dock::ppi::grid_fft::Fft3d;
 use spice_engine::dock::ppi::*;
 
 #[test]
+fn pocket_profile_respects_budget_ceilings_below_default_minima() {
+    let protein = PpiProtein::from_atoms(vec![PpiAtom {
+        pos: [0.0; 3], radius: 1.7, charge: 0.0, xs: 0, atom_name: "CA".into(),
+        is_ca: true, backbone: BackboneRole::Ca, chain_idx: 0, residue_idx: 0, aa_idx: 0,
+    }]).unwrap();
+    let mut cfg = PpiDockConfig::default();
+    cfg.max_clusters = 3;
+    let p = &mut cfg.adaptive_sampling;
+    p.max_rotations = 160;
+    p.max_top_per_rotation = 1;
+    p.max_secondary_peaks = 0;
+    p.max_max_hits = 32;
+    p.max_zoom_top_k = 0;
+    p.max_max_clusters = 5;
+    p.max_refine_top_n = 2;
+    let plan = plan_pocket_sampling(&protein, &protein, &cfg);
+    assert!(plan.profile.is_some());
+    assert_eq!((plan.rotations, plan.top_per_rotation, plan.secondary_peaks), (160, 1, 0));
+    assert_eq!((plan.max_hits, plan.zoom_top_k), (32, 0));
+    assert_eq!((plan.max_clusters, plan.refine_top_n, plan.semi_flex_top_n), (3, 2, 2));
+}
+
+#[test]
+fn one_seed_can_return_a_distinct_secondary_translation() {
+    let atom = |x, residue_idx| PpiAtom {
+        pos: [x, 0.0, 0.0], radius: 1.7, charge: 0.0, xs: 0,
+        atom_name: "CA".into(), is_ca: true, backbone: BackboneRole::Ca,
+        chain_idx: 0, residue_idx, aa_idx: 0,
+    };
+    let rec = PpiProtein::from_atoms(vec![atom(-10.0, 0), atom(10.0, 1)]).unwrap();
+    let lig = PpiProtein::from_atoms(vec![atom(0.0, 0)]).unwrap();
+    let grid = FftGridConfig {
+        pairwise_weight: 0.0, elec_weight: 0.0, secondary_peaks: 1, top_per_rotation: 1,
+        ..Default::default()
+    };
+    let (primary, secondary) = fft_search_with_zoom_split(
+        &rec, &lig, &sample_so3(1), &grid, 1, 3.0,
+    );
+    assert_eq!(secondary.len(), 1);
+    assert_eq!(secondary[0].q, primary[0].q);
+    assert!(dist_sqr(secondary[0].translation, primary[0].translation) >= (4.0 * grid.spacing).powi(2) - 1e-8);
+}
+
+#[test]
 fn so3_sampling_is_unit_and_well_spread() {
     let qs = sample_so3(1000);
     assert_eq!(qs.len(), 1000);

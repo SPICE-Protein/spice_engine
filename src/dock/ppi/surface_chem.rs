@@ -19,8 +19,8 @@ use super::super::math::{
 };
 use super::super::scoring::ad4_diel;
 use super::grid_fft::{FftGridConfig, FftHit};
-use super::protein::{BackboneRole, PpiProtein};
 use super::pairwise::eval_mj_interface;
+use super::protein::{BackboneRole, PpiProtein};
 use super::refine::{ACE_MATRIX, RecBins, ace_group, ligand_ca_rmsd};
 use super::so3::transform_coords;
 use crate::engine::md_core::analysis::atom_sasa;
@@ -393,15 +393,15 @@ pub fn analyze_surface_chemistry_with_config(
         }
         if lcnt > 0 {
             let nf = lcnt as f64;
-            cv_local[i] =
-                (1.0 - ((lx / nf).powi(2) + (ly / nf).powi(2) + (lz / nf).powi(2)).sqrt())
-                    .clamp(0.0, 1.0);
+            cv_local[i] = (1.0
+                - ((lx / nf).powi(2) + (ly / nf).powi(2) + (lz / nf).powi(2)).sqrt())
+            .clamp(0.0, 1.0);
         }
         if gcnt > 0 {
             let nf = gcnt as f64;
-            cv_global[i] =
-                (1.0 - ((gx / nf).powi(2) + (gy / nf).powi(2) + (gz / nf).powi(2)).sqrt())
-                    .clamp(0.0, 1.0);
+            cv_global[i] = (1.0
+                - ((gx / nf).powi(2) + (gy / nf).powi(2) + (gz / nf).powi(2)).sqrt())
+            .clamp(0.0, 1.0);
         }
         esp[i] = phi;
     }
@@ -409,7 +409,10 @@ pub fn analyze_surface_chemistry_with_config(
     // Group surface atoms by residue to define patch centers.
     let mut res_surf: HashMap<usize, Vec<usize>> = HashMap::new();
     for &i in &surf_indices {
-        res_surf.entry(prot.atoms[i].residue_idx).or_default().push(i);
+        res_surf
+            .entry(prot.atoms[i].residue_idx)
+            .or_default()
+            .push(i);
     }
     let mut res_keys: Vec<usize> = res_surf.keys().copied().collect();
     res_keys.sort_unstable();
@@ -521,8 +524,8 @@ pub fn analyze_surface_chemistry_with_config(
             core_fp
         };
         let fingerprint = [
-            core_fp[0], core_fp[1], core_fp[2], core_fp[3], core_fp[4],
-            ring_fp[0], ring_fp[1], ring_fp[2], ring_fp[3], ring_fp[4],
+            core_fp[0], core_fp[1], core_fp[2], core_fp[3], core_fp[4], ring_fp[0], ring_fp[1],
+            ring_fp[2], ring_fp[3], ring_fp[4],
         ];
         let np = p_atoms.len() as f64;
         mean_xyz[0] /= np;
@@ -571,14 +574,8 @@ pub fn analyze_surface_chemistry_with_config(
         });
     }
 
-    let max_pos_esp = patches
-        .iter()
-        .map(|p| p.mean_esp)
-        .fold(0.0f64, f64::max);
-    let min_neg_esp = patches
-        .iter()
-        .map(|p| p.mean_esp)
-        .fold(0.0f64, f64::min);
+    let max_pos_esp = patches.iter().map(|p| p.mean_esp).fold(0.0f64, f64::max);
+    let min_neg_esp = patches.iter().map(|p| p.mean_esp).fold(0.0f64, f64::min);
     let max_hydro_patch = patches
         .iter()
         .map(|p| p.mean_hydropathy)
@@ -631,8 +628,7 @@ pub fn route_ppi_regime_with_config(
     let elec_ab = rec_profile.max_pos_esp.max(0.0) * (-lig_profile.min_neg_esp).max(0.0);
     let elec_ba = (-rec_profile.min_neg_esp).max(0.0) * lig_profile.max_pos_esp.max(0.0);
     let elec_complementarity = elec_ab.max(elec_ba);
-    let hydro_synergy =
-        rec_profile.max_hydro_patch.max(0.0) * lig_profile.max_hydro_patch.max(0.0);
+    let hydro_synergy = rec_profile.max_hydro_patch.max(0.0) * lig_profile.max_hydro_patch.max(0.0);
 
     // Broad cleft fraction (cv_global >= 0.50) catches active-site grooves (e.g. 1HIA) that
     // strict dual-scale CV misses, while max fingerprint complementarity catches overwhelming
@@ -693,13 +689,15 @@ fn select_top_patches<'a>(
     k: usize,
     min_sep: f64,
 ) -> Vec<&'a SurfacePatch> {
-    let mut ranked: Vec<(f64, &SurfacePatch)> =
-        patches.iter().map(|p| (score_fn(p), p)).collect();
+    let mut ranked: Vec<(f64, &SurfacePatch)> = patches.iter().map(|p| (score_fn(p), p)).collect();
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let min_sep2 = min_sep * min_sep;
     let mut out: Vec<&SurfacePatch> = Vec::with_capacity(k);
     for (_, p) in ranked {
-        if out.iter().all(|q| dist_sqr(p.center_pos, q.center_pos) >= min_sep2) {
+        if out
+            .iter()
+            .all(|q| dist_sqr(p.center_pos, q.center_pos) >= min_sep2)
+        {
             out.push(p);
             if out.len() >= k {
                 break;
@@ -736,7 +734,9 @@ fn quat_from_to(from: Vec3, to: Vec3) -> Quat {
 }
 
 fn patch_hotspot_score(p: &SurfacePatch) -> f64 {
-    0.55 * p.mean_jet2_pc + 0.35 * p.mean_hydropathy + 0.10 * (1.0 - 3.0 * p.planarity).clamp(0.0, 1.0)
+    0.55 * p.mean_jet2_pc
+        + 0.35 * p.mean_hydropathy
+        + 0.10 * (1.0 - 3.0 * p.planarity).clamp(0.0, 1.0)
 }
 
 fn patch_salience(p: &SurfacePatch) -> f64 {
@@ -747,13 +747,10 @@ fn patch_salience(p: &SurfacePatch) -> f64 {
 pub fn fingerprint_complementarity(r: &SurfacePatch, l: &SurfacePatch) -> f64 {
     let rf = &r.fingerprint;
     let lf = &l.fingerprint;
-    let core = 1.2 * rf[0] * lf[0]
-        + 1.4 * rf[1] * lf[1]
-        + 1.5 * (rf[2] * lf[3] + rf[3] * lf[2])
+    let core = 1.2 * rf[0] * lf[0] + 1.4 * rf[1] * lf[1] + 1.5 * (rf[2] * lf[3] + rf[3] * lf[2])
         - 1.0 * (rf[2] * lf[2] + rf[3] * lf[3])
         + 0.5 * rf[4] * lf[4];
-    let ring = 0.7 * rf[5] * lf[5]
-        + 1.6 * (rf[7] * lf[8] + rf[8] * lf[7])
+    let ring = 0.7 * rf[5] * lf[5] + 1.6 * (rf[7] * lf[8] + rf[8] * lf[7])
         - 0.9 * (rf[7] * lf[7] + rf[8] * lf[8])
         + 0.4 * rf[9] * lf[9];
     let cross_elec = 0.5 * (rf[2] * lf[8] + rf[3] * lf[7] + rf[7] * lf[3] + rf[8] * lf[2]);
@@ -821,13 +818,6 @@ pub fn generate_patch_dock_seeds(
 
     let mut pairs: Vec<(&SurfacePatch, &SurfacePatch)> = Vec::new();
     let mut seen_pairs: HashSet<(usize, usize)> = HashSet::new();
-    macro_rules! push_pair {
-        ($r:expr, $l:expr) => {
-            if seen_pairs.insert(($r.center_res, $l.center_res)) {
-                pairs.push(($r, $l));
-            }
-        };
-    }
     match route.regime {
         PpiRegime::HydrophobicPatch
         | PpiRegime::ElectrostaticFavored
@@ -1227,8 +1217,8 @@ pub fn detect_antibody_cdr_residues(prot: &PpiProtein) -> Option<Vec<usize>> {
             }
             if dist_sqr(res_pos[i], res_pos[j]) <= 144.0 {
                 let w = match res_aa[j] {
-                    19 | 18 | 4 => 2.5,       // Tyr, Trp, Phe
-                    15 | 11 | 5 | 2 => 0.9,   // Ser, Asn, Gly, Asp
+                    19 | 18 | 4 => 2.5,     // Tyr, Trp, Phe
+                    15 | 11 | 5 | 2 => 0.9, // Ser, Asn, Gly, Asp
                     _ => 0.0,
                 };
                 sc += w + if inter_chain[j] { 0.4 } else { 0.0 };
@@ -1242,7 +1232,9 @@ pub fn detect_antibody_cdr_residues(prot: &PpiProtein) -> Option<Vec<usize>> {
 
     let center = best_center?;
     let cdr_res: Vec<usize> = (0..n_res)
-        .filter(|&r| res_cnt[r] > 0 && local_idx[r] < 125 && dist_sqr(res_pos[r], center) <= 24.0 * 24.0)
+        .filter(|&r| {
+            res_cnt[r] > 0 && local_idx[r] < 125 && dist_sqr(res_pos[r], center) <= 24.0 * 24.0
+        })
         .collect();
     if cdr_res.len() >= 60 {
         Some(cdr_res)
@@ -1253,11 +1245,7 @@ pub fn detect_antibody_cdr_residues(prot: &PpiProtein) -> Option<Vec<usize>> {
 
 /// Brenke et al. (2012) ADARS-inspired asymmetric bonus for contacts involving
 /// receptor aromatic residues (`Tyr/Trp/Phe`) inside an active interface mask.
-pub fn eval_antibody_cdr_asymmetry(
-    rec: &PpiProtein,
-    bins: &RecBins,
-    lig_coords: &[Vec3],
-) -> f64 {
+pub fn eval_antibody_cdr_asymmetry(rec: &PpiProtein, bins: &RecBins, lig_coords: &[Vec3]) -> f64 {
     let Some(ref mask) = rec.interface_mask else {
         return 0.0;
     };

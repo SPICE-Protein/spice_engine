@@ -17,9 +17,9 @@ fn benchmark_pair_kernel() {
     const BATCHES: usize = 1_000_000;
     let backend = SimdBackend::detect();
     let batch = PairBatch8 {
-        dx: f32x8::new([1.7, 2.0, 2.4, 3.1, 4.0, 5.5, 7.0, 9.0]),
-        dy: f32x8::new([0.2, -0.3, 0.4, 0.1, -0.2, 0.5, -0.6, 0.7]),
-        dz: f32x8::new([0.1, 0.4, -0.2, 0.3, 0.6, -0.1, 0.2, -0.4]),
+        dx: f32x8::from_array([1.7, 2.0, 2.4, 3.1, 4.0, 5.5, 7.0, 9.0]),
+        dy: f32x8::from_array([0.2, -0.3, 0.4, 0.1, -0.2, 0.5, -0.6, 0.7]),
+        dz: f32x8::from_array([0.1, 0.4, -0.2, 0.3, 0.6, -0.1, 0.2, -0.4]),
         sigma: f32x8::splat(1.1),
         epsilon: f32x8::splat(0.2),
         charge_product: f32x8::splat(0.15),

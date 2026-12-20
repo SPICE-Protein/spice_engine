@@ -3,6 +3,7 @@
 //! Lanes are independent compact molecule pairs.  This module deliberately
 //! keeps scatter/reduction outside the vector arithmetic: callers receive one
 //! result per lane and apply it to the owning solute/water accumulators.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::cell::RefCell;
 

@@ -6,10 +6,7 @@ use crate::engine::md_core::alchemical::{
     AlchemicalLegConfig, BoreschAnchors, BoreschRestraint, run_decoupling_leg, run_restraint_leg,
 };
 
-pub(super) fn execute_fep(
-    engine: &mut SpiceEngine,
-    args: &FepArgs,
-) -> Result<Vec<String>, String> {
+pub(super) fn execute_fep(engine: &mut SpiceEngine, args: &FepArgs) -> Result<Vec<String>, String> {
     let mut cfg = AlchemicalLegConfig::default();
     if let Some(ref lams) = args.lambdas {
         cfg.lambdas = lams.clone();
@@ -40,8 +37,14 @@ pub(super) fn execute_fep(
                 })?;
             (
                 "restraint",
-                run_restraint_leg(&mut engine.state, &engine.dev, args.mol_idx, &restraint, &cfg)
-                    .map_err(|e| format!("fep restraint leg failed: {e}"))?,
+                run_restraint_leg(
+                    &mut engine.state,
+                    &engine.dev,
+                    args.mol_idx,
+                    &restraint,
+                    &cfg,
+                )
+                .map_err(|e| format!("fep restraint leg failed: {e}"))?,
             )
         }
         other => {
@@ -117,8 +120,9 @@ pub(super) fn execute_boresch(
                     rec_heavy.push((i, a.posit));
                 }
             }
-            let mut rest = BoreschRestraint::auto_select(&rec_heavy, &lig_heavy, &engine.state.cell)
-                .map_err(|e| format!("boresch auto_select failed: {e}"))?;
+            let mut rest =
+                BoreschRestraint::auto_select(&rec_heavy, &lig_heavy, &engine.state.cell)
+                    .map_err(|e| format!("boresch auto_select failed: {e}"))?;
             rest.k_r = *k_r;
             rest.k_theta_a = *k_ang;
             rest.k_theta_b = *k_ang;
@@ -169,14 +173,9 @@ pub(super) fn execute_boresch(
                 l2: anchors[4],
                 l3: anchors[5],
             };
-            let rest = BoreschRestraint::from_positions(
-                b_anchors,
-                &pos,
-                &engine.state.cell,
-                *k_r,
-                *k_ang,
-            )
-            .map_err(|e| format!("boresch set failed: {e}"))?;
+            let rest =
+                BoreschRestraint::from_positions(b_anchors, &pos, &engine.state.cell, *k_r, *k_ang)
+                    .map_err(|e| format!("boresch set failed: {e}"))?;
             engine
                 .state
                 .configure_boresch_restraint(rest, *lambda)

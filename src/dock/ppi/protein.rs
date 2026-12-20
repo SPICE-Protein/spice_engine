@@ -142,7 +142,13 @@ impl PpiProtein {
             .enumerate()
             .filter_map(|(i, a)| a.is_ca.then_some(i))
             .collect();
-        Ok(PpiProtein { atoms, ca_indices, centroid, max_radius, interface_mask: None })
+        Ok(PpiProtein {
+            atoms,
+            ca_indices,
+            centroid,
+            max_radius,
+            interface_mask: None,
+        })
     }
 
     /// Number of distinct protein chains in this structure.
@@ -196,7 +202,9 @@ impl PpiProtein {
                 if !chain_atoms.contains(&sn) {
                     continue;
                 }
-                let Some(a) = atom_by_sn.get(&sn) else { continue };
+                let Some(a) = atom_by_sn.get(&sn) else {
+                    continue;
+                };
                 if a.hetero || a.element == Element::Hydrogen {
                     continue;
                 }
@@ -221,7 +229,9 @@ impl PpiProtein {
             local_res += 1;
         }
         if ad_atoms.is_empty() {
-            return err(format!("no protein heavy atoms found in chain {chain_id:?}"));
+            return err(format!(
+                "no protein heavy atoms found in chain {chain_id:?}"
+            ));
         }
         let bonds = assign_bonds(&ad_atoms);
         assign_xs_types(&mut ad_atoms, &bonds);
@@ -229,21 +239,23 @@ impl PpiProtein {
         let atoms: Vec<PpiAtom> = ad_atoms
             .into_iter()
             .zip(meta)
-            .map(|(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx))| {
-                let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
-                PpiAtom {
-                    pos: a.coords,
-                    radius: xs_radius(xs),
-                    charge,
-                    xs,
-                    atom_name,
-                    is_ca,
-                    backbone,
-                    chain_idx: 0,
-                    residue_idx,
-                    aa_idx,
-                }
-            })
+            .map(
+                |(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx))| {
+                    let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
+                    PpiAtom {
+                        pos: a.coords,
+                        radius: xs_radius(xs),
+                        charge,
+                        xs,
+                        atom_name,
+                        is_ca,
+                        backbone,
+                        chain_idx: 0,
+                        residue_idx,
+                        aa_idx,
+                    }
+                },
+            )
             .collect();
         Self::from_atoms(atoms)
     }
@@ -259,7 +271,9 @@ impl PpiProtein {
         for (res_idx, res) in engine.topology.residues.iter().enumerate() {
             let aa_idx = char_to_aa_idx(res.one_letter);
             for (&ai, name) in res.atom_indices.iter().zip(&res.atom_names) {
-                let Some(&loc) = state_to_local.get(&ai) else { continue };
+                let Some(&loc) = state_to_local.get(&ai) else {
+                    continue;
+                };
                 let a = &typed[loc];
                 if a.is_hydrogen() {
                     continue;
@@ -289,8 +303,10 @@ impl PpiProtein {
 fn mmcif_atom_ad_and_charge(aa: AminoAcid, name: &str, el: Element) -> (u8, f64) {
     let ad = match el {
         Element::Carbon => {
-            if matches!(aa, AminoAcid::Phe | AminoAcid::Tyr | AminoAcid::Trp | AminoAcid::His)
-                && !matches!(name, "CA" | "CB" | "C")
+            if matches!(
+                aa,
+                AminoAcid::Phe | AminoAcid::Tyr | AminoAcid::Trp | AminoAcid::His
+            ) && !matches!(name, "CA" | "CB" | "C")
             {
                 AD_A
             } else {
@@ -404,7 +420,9 @@ fn tokenize_cif_row(line: &str) -> Vec<&str> {
             let quote = bytes[i];
             i += 1;
             let start = i;
-            while i < n && !(bytes[i] == quote && (i + 1 == n || bytes[i + 1].is_ascii_whitespace())) {
+            while i < n
+                && !(bytes[i] == quote && (i + 1 == n || bytes[i + 1].is_ascii_whitespace()))
+            {
                 i += 1;
             }
             out.push(&line[start..i]);
@@ -495,7 +513,10 @@ pub fn load_mmcif_chains_resilient(
     let (Some(i_atom), Some(i_comp), Some(i_asym), Some(i_seq), Some(i_x), Some(i_y), Some(i_z)) =
         (i_atom, i_comp, i_asym, i_seq, i_x, i_y, i_z)
     else {
-        return err(format!("missing required _atom_site columns in {}", path.display()));
+        return err(format!(
+            "missing required _atom_site columns in {}",
+            path.display()
+        ));
     };
 
     #[derive(Clone)]
@@ -630,7 +651,14 @@ pub fn load_mmcif_chains_resilient(
                 coords: a.pos,
                 non_ad_metal: false,
             });
-            meta.push((a.atom_name, is_ca, backbone, res_idx, charge, aa_to_idx(a.aa)));
+            meta.push((
+                a.atom_name,
+                is_ca,
+                backbone,
+                res_idx,
+                charge,
+                aa_to_idx(a.aa),
+            ));
         }
         if ad_atoms.is_empty() {
             continue;
@@ -640,21 +668,23 @@ pub fn load_mmcif_chains_resilient(
         let atoms: Vec<PpiAtom> = ad_atoms
             .into_iter()
             .zip(meta)
-            .map(|(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx))| {
-                let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
-                PpiAtom {
-                    pos: a.coords,
-                    radius: xs_radius(xs),
-                    charge,
-                    xs,
-                    atom_name,
-                    is_ca,
-                    backbone,
-                    chain_idx: 0,
-                    residue_idx,
-                    aa_idx,
-                }
-            })
+            .map(
+                |(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx))| {
+                    let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
+                    PpiAtom {
+                        pos: a.coords,
+                        radius: xs_radius(xs),
+                        charge,
+                        xs,
+                        atom_name,
+                        is_ca,
+                        backbone,
+                        chain_idx: 0,
+                        residue_idx,
+                        aa_idx,
+                    }
+                },
+            )
             .collect();
         if let Ok(prot) = PpiProtein::from_atoms(atoms) {
             if prot.ca_indices.len() >= 20 {
@@ -664,7 +694,10 @@ pub fn load_mmcif_chains_resilient(
     }
 
     if out.is_empty() {
-        return err(format!("no valid protein chains parsed from {}", path.display()));
+        return err(format!(
+            "no valid protein chains parsed from {}",
+            path.display()
+        ));
     }
     Ok(out)
 }
@@ -707,11 +740,21 @@ pub fn load_pdb_with_res_keys(
         let resseq: i32 = line[22..26].trim().parse().unwrap_or(0);
         let icode = line.as_bytes().get(26).copied().unwrap_or(b' ') as char;
 
-        let Ok(x) = line[30..38].trim().parse::<f64>() else { continue };
-        let Ok(y) = line[38..46].trim().parse::<f64>() else { continue };
-        let Ok(z) = line[46..54].trim().parse::<f64>() else { continue };
+        let Ok(x) = line[30..38].trim().parse::<f64>() else {
+            continue;
+        };
+        let Ok(y) = line[38..46].trim().parse::<f64>() else {
+            continue;
+        };
+        let Ok(z) = line[46..54].trim().parse::<f64>() else {
+            continue;
+        };
 
-        let el_str = if line.len() >= 78 { line[76..78].trim() } else { "" };
+        let el_str = if line.len() >= 78 {
+            line[76..78].trim()
+        } else {
+            ""
+        };
         let el = if !el_str.is_empty() {
             symbol_to_element(el_str)
         } else {
@@ -752,11 +795,22 @@ pub fn load_pdb_with_res_keys(
             coords: [x, y, z],
             non_ad_metal: false,
         });
-        meta.push((atom_name, is_ca, backbone, res_idx, charge, aa_to_idx(aa), chain_idx));
+        meta.push((
+            atom_name,
+            is_ca,
+            backbone,
+            res_idx,
+            charge,
+            aa_to_idx(aa),
+            chain_idx,
+        ));
     }
 
     if ad_atoms.is_empty() {
-        return err(format!("no protein heavy atoms parsed from {}", path.display()));
+        return err(format!(
+            "no protein heavy atoms parsed from {}",
+            path.display()
+        ));
     }
     let bonds = assign_bonds(&ad_atoms);
     assign_xs_types(&mut ad_atoms, &bonds);
@@ -764,21 +818,23 @@ pub fn load_pdb_with_res_keys(
     let atoms: Vec<PpiAtom> = ad_atoms
         .into_iter()
         .zip(meta)
-        .map(|(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx, chain_idx))| {
-            let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
-            PpiAtom {
-                pos: a.coords,
-                radius: xs_radius(xs),
-                charge,
-                xs,
-                atom_name,
-                is_ca,
-                backbone,
-                chain_idx,
-                residue_idx,
-                aa_idx,
-            }
-        })
+        .map(
+            |(a, (atom_name, is_ca, backbone, residue_idx, charge, aa_idx, chain_idx))| {
+                let xs = xs_grid_type(a.xs).unwrap_or(XS_C_H);
+                PpiAtom {
+                    pos: a.coords,
+                    radius: xs_radius(xs),
+                    charge,
+                    xs,
+                    atom_name,
+                    is_ca,
+                    backbone,
+                    chain_idx,
+                    residue_idx,
+                    aa_idx,
+                }
+            },
+        )
         .collect();
     let prot = PpiProtein::from_atoms(atoms)?;
     Ok((prot, res_keys))

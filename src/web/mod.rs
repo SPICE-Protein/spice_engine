@@ -1,6 +1,3 @@
-mod command;
-mod probe;
-
 //! Browser boundary for `spice_engine` (v1.3.9 web port; v1.3.10 FFI-parity
 //! analysis/control surface — mirrors the diagnostics of `src/ffi.rs` minus the
 //! RL-training loops, same engine calls, same key spellings).
@@ -28,6 +25,9 @@ mod probe;
 //!   each frame (wasm memory can grow and invalidate old views).
 //! - All entry points are panic-guarded: a Rust panic returns a negative code and
 //!   sets `{"error": "..."}` in OUT (read via `spice_last_error()`), never a trap.
+
+mod command;
+mod probe;
 
 use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
@@ -392,7 +392,10 @@ fn build_engine_from_text(cif: &str, params: &str) -> Result<i32, String> {
         reg.len() as i32 // handle = index+1
     });
     METS.with(|m| m.borrow_mut().push(Some(mets)));
-    CMD_SESSIONS.with(|s| s.borrow_mut().push(Some(crate::command::CommandSession::default())));
+    CMD_SESSIONS.with(|s| {
+        s.borrow_mut()
+            .push(Some(crate::command::CommandSession::default()))
+    });
 
     set_out(&json!({
         "handle": handle,
@@ -1592,6 +1595,6 @@ pub extern "C" fn spice_force_report(handle: i32, min_force: f32) -> i32 {
     })
 }
 
-/// Pressure audit: rigidly dilate by `lam` and return (u, total virial, P) at
-/// the scaled state WITHOUT stepping. MUTATES forces/PE — re-call with 1.0 or
-/// re-step to restore. W excludes the constraint bucket by design.
+// Pressure audit: rigidly dilate by `lam` and return (u, total virial, P) at
+// the scaled state WITHOUT stepping. MUTATES forces/PE — re-call with 1.0 or
+// re-step to restore. W excludes the constraint bucket by design.

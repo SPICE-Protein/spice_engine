@@ -27,6 +27,7 @@ pub mod gnina;
 pub mod ifd;
 pub mod inter;
 pub mod ligand;
+pub mod lua_score;
 pub mod math;
 pub mod pdbqt;
 pub mod ppi;
@@ -52,6 +53,9 @@ pub use gnina::{GninaScore, GninaScorer, rescore_poses, rescore_poses_consensus}
 pub use ifd::{IfdConfig, IfdPose, dock_induced_fit};
 pub use inter::{Ad4Maps, DirectInter, GridDims, GridMaps, Inter};
 pub use ligand::{Conf, Ligand, PairSet};
+pub use lua_score::{
+    PmiContactMetrics, PmiScoreContext, PmiScoreFeatures, apply_lua_rescoring as apply_pmi_lua_rescoring,
+};
 pub use pdbqt::{ParseError, Receptor};
 pub use scoring::{Precalc, ScoringKind};
 
@@ -75,6 +79,17 @@ pub struct DockConfig {
     /// Receptor–ligand vdW radius scaling factor (`1.0` = standard hard-core; `0.5`–`0.7` =
     /// soft-core docking per Sherman et al. 2006 / Ferrari et al. 2004).
     pub vdw_scale: f64,
+    /// Optional external Lua scoring script (`function score(p, ctx)`) loaded when built with
+    /// `--features lua-scoring`; replaces the final ranking score of every pose.
+    pub custom_score_lua: Option<std::path::PathBuf>,
+    /// Pocket volume (Å³) forwarded verbatim to `ctx.pocket_volume` in Lua scoring.
+    /// Set by callers that run pocket detection before docking; `0.0` if unknown.
+    pub pocket_volume: f64,
+    /// Pocket druggability score [0–1] forwarded to `ctx.pocket_druggability`.
+    /// Set by callers that run pocket detection; `0.0` if unknown.
+    pub pocket_druggability: f64,
+    /// Dump all poses with features to this path (JSONL) for offline rescoring.
+    pub dump_features: Option<std::path::PathBuf>,
 }
 
 impl DockConfig {
@@ -90,6 +105,10 @@ impl DockConfig {
             seed: 0,
             no_refine: false,
             vdw_scale: 1.0,
+            custom_score_lua: None,
+            pocket_volume: 0.0,
+            pocket_druggability: 0.0,
+            dump_features: None,
         }
     }
 
@@ -293,19 +312,47 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
         max_evals: 0,
     };
 
-    let runs: Vec<Vec<Output>> = (0..cfg.exhaustiveness.max(1))
+    let collect_samples = cfg.dump_features.is_some();
+    let runs: Vec<(Vec<Output>, Vec<Output>)> = (0..cfg.exhaustiveness.max(1))
         .into_par_iter()
         .map(|task| {
-            let mut rng = StdRng::seed_from_u64(cfg.seed.wrapping_mul(0x9E37_79B9).wrapping_add(task as u64));
-            monte_carlo(lig, &pairs, grids.as_ref(), dims.corner1(), dims.corner2(), &prm, &mut rng)
+            let mut rng = StdRng::seed_from_u64(
+                cfg.seed.wrapping_mul(0x9E37_79B9).wrapping_add(task as u64),
+            );
+            if collect_samples {
+                monte_carlo_with_samples(
+                    lig,
+                    &pairs,
+                    grids.as_ref(),
+                    dims.corner1(),
+                    dims.corner2(),
+                    &prm,
+                    &mut rng,
+                )
+            } else {
+                (
+                    monte_carlo(
+                        lig,
+                        &pairs,
+                        grids.as_ref(),
+                        dims.corner1(),
+                        dims.corner2(),
+                        &prm,
+                        &mut rng,
+                    ),
+                    Vec::new(),
+                )
+            }
         })
         .collect();
 
     let mut merged: Vec<Output> = Vec::new();
-    for out in runs {
+    let mut sampled: Vec<Output> = Vec::new();
+    for (out, samples) in runs {
         for o in out {
             add_to_output(&mut merged, o, cfg.min_rmsd, cfg.num_poses);
         }
+        sampled.extend(samples);
     }
 
     // Refine against the exact receptor with an escalating out-of-box slope (Vina family only).
@@ -358,7 +405,7 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
     }
     // Vina takes the intramolecular reference from the best pose.
     let intra_best = scored.first().map(|p| p.intra).unwrap_or(0.0);
-    scored
+    let poses: Vec<Pose> = scored
         .into_iter()
         .map(|s| {
             let affinity = match kind {
@@ -374,5 +421,100 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
                 intra: s.intra,
             }
         })
-        .collect()
+        .collect::<Vec<_>>();
+
+    // --- Optional Lua custom rescoring + full-sample feature dump ---
+    let want_lua = cfg.custom_score_lua.is_some();
+    let want_dump = cfg.dump_features.is_some();
+    if want_lua || want_dump {
+        use atom::{xs_is_acceptor, xs_is_donor};
+        use lua_score::{PmiScoreContext, PmiScoreFeatures, apply_lua_rescoring, eval_pmi_contacts,
+                        write_pmi_feature_dump, write_pmi_sample_dump};
+
+        // Ligand-level static features (same across all poses)
+        let mut num_heavy_atoms = 0usize;
+        let mut num_h_bond_donors = 0usize;
+        let mut num_h_bond_acceptors = 0usize;
+        for a in &lig.atoms[..nl] {
+            if !a.is_hydrogen() {
+                num_heavy_atoms += 1;
+                if xs_is_donor(a.xs) { num_h_bond_donors += 1; }
+                if xs_is_acceptor(a.xs) { num_h_bond_acceptors += 1; }
+            }
+        }
+
+        let ctx = PmiScoreContext {
+            rec_n: rec.atoms.iter().filter(|a| !a.is_hydrogen()).count(),
+            lig_n: num_heavy_atoms,
+            pocket_volume: cfg.pocket_volume,
+            pocket_druggability: cfg.pocket_druggability,
+            scoring: kind.short_name(),
+            center: cfg.center,
+            size: cfg.size,
+            granularity: cfg.granularity,
+            exhaustiveness: cfg.exhaustiveness,
+            num_poses: cfg.num_poses,
+            min_rmsd: cfg.min_rmsd,
+            seed: cfg.seed,
+            no_refine: cfg.no_refine,
+            vdw_scale: cfg.vdw_scale,
+        };
+
+        let items: Vec<(PmiScoreFeatures, Pose)> = poses
+            .clone()
+            .into_iter()
+            .map(|pose| {
+                let cm = eval_pmi_contacts(rec, &lig.atoms[..nl], &pose.coords);
+                let feat = PmiScoreFeatures {
+                    vina_inter: pose.inter,
+                    vina_intra: pose.intra,
+                    affinity: pose.affinity,
+                    inter: pose.inter,
+                    intra: pose.intra,
+                    num_ligand_atoms: lig.n_ligand,
+                    num_rotatable_bonds: lig.num_torsions(),
+                    torsdof: lig.torsdof as f64,
+                    num_heavy_atoms,
+                    num_h_bond_donors,
+                    num_h_bond_acceptors,
+                    hydrophobic_contacts: cm.hydrophobic_contacts,
+                    polar_contacts: cm.polar_contacts,
+                    clashes: cm.clashes,
+                    min_contact_dist: cm.min_contact_dist,
+                    vdw_rep_total: cm.vdw_rep_total,
+                };
+                (feat, pose)
+            })
+            .collect();
+
+        if let Some(ref dump_path) = cfg.dump_features {
+            if let Err(e) = write_pmi_feature_dump(dump_path, &ctx, &items) {
+                panic!("failed to write PMI feature dump {}: {e}", dump_path.display());
+            }
+            let sample_path = std::path::PathBuf::from(format!("{}.samples.jsonl", dump_path.display()));
+            let sample_items: Vec<(f64, Vec<Vec3>)> = sampled
+                .iter()
+                .map(|sample| (sample.e, sample.coords.clone()))
+                .collect();
+            if let Err(e) = write_pmi_sample_dump(&sample_path, &ctx, &sample_items) {
+                panic!("failed to write PMI sample dump {}: {e}", sample_path.display());
+            }
+        }
+
+        if let Some(ref lua_path) = cfg.custom_score_lua {
+            match apply_lua_rescoring(lua_path, &ctx, &items) {
+                Ok(scores) => {
+                    let mut ranked: Vec<(f64, Pose)> = scores
+                        .into_iter()
+                        .zip(items.into_iter().map(|(_, p)| p))
+                        .collect();
+                    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    return ranked.into_iter().map(|(_, p)| p).collect();
+                }
+                Err(e) => panic!("Lua scoring error: {e}"),
+            }
+        }
+    }
+
+    poses
 }

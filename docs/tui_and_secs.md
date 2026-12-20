@@ -1,272 +1,446 @@
-# SPICE Engine TUI & `.secs` Command Script Guide
+# TUI and `.secs` command reference
 
-`spice-engine` is the standalone Terminal User Interface (TUI), interactive interpreter REPL, and `.secs` (SPICE Engine Command Script) batch runner for `spice_engine`. It maintains both engine physics state and interpreter context across interactive commands and persistent `.ckpt` checkpoints.
+`spice-engine` is the terminal frontend for SPICE Engine. It provides:
 
----
+- an interactive ratatui TUI;
+- a plain text `spice>` REPL;
+- `.secs` scripts for repeatable runs;
+- headless batch execution for CI and HPC jobs;
+- checkpoint save/restore for engine state and interpreter state.
 
-## 1. Building & Installation
-
-The TUI binary requires the `tui` feature (which also enables `dock` by default for molecular docking). Online PDB fetching via `open_pdb` uses the `network` feature (enabled by default):
+The binary is enabled by the `tui` feature, which also enables molecular docking:
 
 ```bash
-# Install to ~/.cargo/bin/spice-engine
-cargo install --path . --features tui --bin spice-engine
-
-# Or build a release binary in target/release/
 cargo build --release --features tui --bin spice-engine
+cargo install --path . --features tui --bin spice-engine
 ```
 
----
-
-## 2. Launch Modes & CLI Flags
-
-`spice-engine` supports four main workflows:
+## 1. Launch modes
 
 ```bash
-# 1. Interactive TUI (empty session; load a structure later with `open` or `open_pdb`)
+# Interactive TUI
 spice-engine
 
-# 2. TUI pre-loaded with a local mmCIF file or a .secs script
+# Open a structure immediately
 spice-engine data/test/2LYZ.cif
-spice-engine -s examples/lysozyme_demo.secs
 
-# 3. Restore a saved checkpoint (engine state + interpreter variables + plot/watch subscriptions)
-spice-engine --state lyz_100.ckpt
+# Run a script, then open the TUI
+spice-engine --script examples/lysozyme_demo.secs
 
-# 4. Plain-text interactive interpreter REPL (spice> prompt)
+# Plain text REPL
 spice-engine --repl
-spice-engine --state lyz_100.ckpt --repl
 
-# 5. Headless batch execution for .secs scripts
-spice-engine --headless -s examples/lysozyme_demo.secs
+# Run a script without a TUI
+spice-engine --headless --script examples/lysozyme_demo.secs
 
-# 6. Run a .secs script headlessly, then drop into an interactive REPL
-spice-engine --headless -s examples/lysozyme_demo.secs -i
+# Run one command headlessly
+spice-engine --headless --cmd 'open data/test/2LYZ.cif; step 10; status'
+
+# Run a script and continue in the REPL
+spice-engine --headless --script run.secs --interactive
+
+# Restore a complete checkpoint
+spice-engine --state lyz_step100.ckpt
+spice-engine --state lyz_step100.ckpt --repl
 ```
 
-### CLI Options
+### CLI options
 
-| Flag / Argument | Default | Description |
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `[CIF]` | None | Optional local `.cif` structure file to load on startup |
-| `-s, --script <FILE>` | None | Optional `.secs` script to execute on startup |
-| `--state <CKPT>` | None | Optional `.ckpt` checkpoint file to restore on startup |
-| `--ph <PH>` | `7.0` | Initial system pH |
-| `--temp <K>` | `310.0` | Initial temperature (K) |
-| `--pressure <BAR>` | `0.0` | Initial pressure (bar; `0` = NVT) |
-| `--ionic <M>` | `0.15` | Initial NaCl ionic strength (M) |
-| `--box-pad <Å>` | `0.0` | Solvent box padding (Å; `0` uses the engine default of `10 Å`) |
-| `--headless` | `false` | Execute `--script` without launching the TUI |
-| `--repl` | `false` | Launch as a plain-text `spice>` interpreter REPL |
-| `-i, --interactive` | `false` | Stay in interactive mode after `--script` finishes |
+| `[CIF]` | none | Local mmCIF file to open when the TUI starts |
+| `-s, --script FILE` | none | `.secs` file to execute at startup |
+| `--cmd COMMAND` | none | One command string; semicolon-separated commands are accepted |
+| `--state FILE` | none | Restore an engine/session checkpoint |
+| `--ph PH` | `7.0` | Initial pH for a startup CIF |
+| `--temp K` | `310.0` | Initial temperature |
+| `--pressure BAR` | `0.0` | Initial pressure; zero uses NVT |
+| `--ionic M` | `0.15` | Initial NaCl ionic strength |
+| `--box-pad ANGSTROM` | `0.0` | Solvent box padding; zero uses the engine default |
+| `--headless` | off | Run `--script`/`--cmd` without opening the TUI |
+| `--repl` | off | Use the text `spice>` interpreter |
+| `-i, --interactive` | off | Enter the REPL after a headless script, or keep the interactive frontend after startup commands |
 
----
+`--headless` requires `--script` or `--cmd`. A script error is printed with its line number and stops that script.
 
-## 3. TUI Layout, Status Indicator & Shortcuts
+## 2. TUI controls
 
-The TUI consists of five panels:
-- **Status Header**: Displays crate version, loaded structure name (residues / solute atoms), current step count and simulation time (ps), **Engine status badge**, and trajectory recording status (`TRAJ ON (N)` / `TRAJ OFF`).
-- **Live Plot (Left)**: Real-time time-series chart of `plot_metrics` vs. simulation time (ps).
-- **Watch Metrics (Top Right)**: Live table of subscribed `watch_metrics`.
-- **Log (Bottom Right)**: Command echoes, measurement outputs, and captured engine stdout/stderr logs.
-- **Command Bar (Bottom)**: Interactive prompt with `Tab` autocompletion and command history.
-
-### Engine Status Indicator
-
-The header badge reflects the worker thread's real-time state, including during blocking operations:
-
-| Badge | Meaning |
-| --- | --- |
-| `Engine: IDLE` | No structure loaded |
-| `Engine: DOWNLOADING <ID>` | Fetching mmCIF from RCSB PDB |
-| `Engine: BUILDING` | Building topology, hydrogens, solvent box, ions, and energy minimization |
-| `Engine: LOADING` | Restoring engine and session state from a `.ckpt` file |
-| `Engine: EQUILIBRATING` | Running `equilibrate` temperature ramp and hold |
-| `Engine: RUNNING` | Running continuous integration or `run <N>` / `step` |
-| `Engine: PAUSED` | Structure loaded and paused, waiting for commands |
-| `Engine: SAVING` | Writing trajectory, frame, or `.ckpt` checkpoint to disk |
-| `Engine: DOCKING` | Running ligand docking (`dock`) |
-| `Engine: CRASHED: <reason>` | Simulation halted due to numerical instability |
-
-### Keyboard Shortcuts
+The TUI has a status header, live plot, watch table, log panel, and command bar.
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Execute the current command |
-| `Tab` | Autocomplete verbs, subcommands, option keys, or `Metric` names |
-| `↑` / `↓` | Navigate command history |
-| `Space` (when input is empty) or `Ctrl+P` | Toggle continuous simulation (Run / Pause) |
-| `Ctrl+N` | Advance by 1 integration step |
-| `Ctrl+C` | Quit the TUI |
-| `Esc` | Dismiss completion hints |
+| `Enter` | Execute the command bar |
+| `Tab` | Complete commands, option keys, and metric names |
+| `Up` / `Down` | Navigate command history |
+| `Left` / `Right` | Move the command cursor |
+| `Backspace` | Delete before the cursor |
+| `Space` on an empty command bar | Toggle run/pause |
+| `Ctrl+P` | Toggle run/pause |
+| `Ctrl+N` | Execute one integration step |
+| `Esc` | Close completion suggestions |
+| `Ctrl+C` | Shut down the TUI |
 
----
+The status badge reports `IDLE`, `DOWNLOADING`, `BUILDING`, `LOADING`, `EQUILIBRATING`, `RUNNING`, `PAUSED`, `SAVING`, `DOCKING`, or `CRASHED`.
 
-## 4. `.secs` Script Syntax
+## 3. Script syntax
 
-`.secs` (SPICE Engine Command Script) uses a ChimeraX-inspired `<verb> [positional...] [key=value...]` syntax:
-
-- **Comments**: `#` or `//` starts an end-of-line comment.
-- **Multiple commands per line**: Separate commands with `;`, e.g. `set temp 310; plot preset thermo`.
-- **Quoting**: Wrap paths or values containing spaces in `'...'` or `"..."`.
-- **Variables**: Define variables with `let <name> <value>` and expand them with `$name` or `${name}` (variable expansion is skipped inside single quotes `'...'`).
-
----
-
-## 5. Command Reference
-
-### 5.1 Structure Loading & State Persistence
-
-- `open <path.cif> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15] [box_pad=0] [relax=2000] [tolerance=2.0] [strict=true]`
-  Load a local mmCIF file and build a solvated MD system.
-- `open_pdb <pdb_id> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15] [box_pad=0] [relax=2000] [tolerance=2.0] [strict=true]`
-  Download an mmCIF structure directly from RCSB PDB by ID (e.g. `open_pdb 2LYZ`) and build the system (requires the `network` feature).
-- `load state <path.ckpt>` / `restore <path.ckpt>`
-  Restore a saved `SpiceEngine` and `CommandSession` (including `let` variables and `plot`/`watch` subscriptions).
-- `save state <path.ckpt>`
-  Save the full engine state and interpreter session to a `.ckpt` file.
-
-### 5.2 Simulation Control & Parameters
-
-- `equilibrate [ramp=300] [hold=100] [t_start=100] [gamma=10] [k_restraint=0] [restrain_h=false]` (alias `equil`)
-  Run NVT equilibration (temperature ramp followed by hold).
-- `run [steps]`
-  Without an argument, starts continuous background integration (until `pause` or `Space`); with `run N`, runs `N` steps synchronously.
-- `step [n]`
-  Advance `n` steps (default `1`).
-- `pause` / `resume`
-  Pause or resume continuous integration.
-- `reset [velocities|labels]`
-  Zero atomic velocities (`vel`) or reset pseudo-label accumulators (`pseudo_labels`).
-- `set temp <K> [solute=<K>]`
-  Set bath temperature (and optionally solute target temperature).
-- `set dt <ps>` / `set gamma <val>` / `set pressure <bar>`
-  Set integration timestep (ps), Langevin friction coefficient, or target pressure (`0` disables the barostat for NVT).
-- `set integrator <langevin_middle|langevin_strong|nve>`
-  Switch the MD integrator.
-- `restraint add <atom_i> <atom_j> <r0> <k>` / `restraint clear`
-  Add or clear harmonic distance restraints.
-
-### 5.3 Plotting, Watching & Measurements
-
-- `plot add <Metric...>` / `plot remove <Metric...>` / `plot clear`
-  Add, remove, or clear live plot series.
-- `plot window <N>`
-  Set the rolling plot window size (minimum `10`, default `300`).
-- `plot preset <thermo|structure|all5>`
-  Apply a built-in plot preset:
-  - `thermo`: `PotentialEnergyKcal`, `SoluteTemperatureK`, `WaterTemperatureK`
-  - `structure`: `RadiusOfGyration`, `HydrogenBondCount`, `RmsfCa`
-  - `all5`: `M1`..`M5`
-- `watch <Metric...>`
-  Configure the **Watch Metrics** table on the right panel.
-- `measure <Metric...>`
-  Evaluate and log the specified metrics immediately.
-
-### 5.4 Pocket Detection & Molecular Docking
-
-- `pockets [spacing=1.0]`
-  Detect solvent-accessible binding pockets on the current solute structure and log the top pockets with center coordinates, volume (Å³), and surface area (Å²).
-- `dock <ligand.(pdbqt|sdf|mol2)> [pocket=1 | center=x,y,z] [size=20 | size=sx,sy,sz] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=N] [out=poses.pdb]`
-  Dock a small-molecule ligand into the current receptor structure (requires the `dock` feature, enabled by default with `tui`). Specify either `pocket=<1-based>` to center the search box on a detected pocket or `center=x,y,z`, and optionally export docked poses as a multi-`MODEL` PDB file via `out=`.
-
-### 5.5 Trajectory Recording & Export
-
-- `traj on [memory=10] [xtc=50] [dcd=50] [trr=50] [out=dir] [prefix=name] [flush=N] [water=true]`
-  Enable in-memory and/or streaming disk trajectory recording (defaults to `memory=10` if no interval is specified).
-- `traj off` / `traj flush` / `traj clear`
-  Disable recording, flush pending disk queues, or clear in-memory snapshots.
-- `save traj <path> [format=dcd|xtc|trr|pdb] [water=true]`
-  Write in-memory trajectory snapshots to disk.
-- `save frame <path> [format=pdb|dcd|xtc|trr] [water=true]`
-  Save the current coordinates to disk (defaults to `pdb`).
-
-### 5.6 Interpreter & Script Utilities
-
-- `let <name> <value>` (or `let name=value`): Set an interpreter variable.
-- `vars` (alias `env`): List all defined variables.
-- `status` (alias `info`): Print step count, time, potential energy, temperature, box dimensions, trajectory count, and variable count.
-- `script <path.secs>` (alias `source`): Execute another `.secs` script file.
-- `help [metrics]` (alias `?`): Show command summary or all 49 `Metric` names and aliases.
-- `quit` (aliases `exit`, `q`): Exit `spice-engine`.
-
----
-
-## 6. Common `Metric` Names & Aliases
-
-Metric names in `plot`, `watch`, and `measure` are case-insensitive and support short aliases (run `help metrics` in-app for the complete list of 49 metrics):
-
-| Canonical Name | Short Aliases | Description |
-| --- | --- | --- |
-| `PotentialEnergyKcal` | `u`, `energy`, `pe`, `u_kcal` | Potential energy (kcal/mol) |
-| `KineticEnergyKcal` | `ke`, `ke_kcal` | Kinetic energy (kcal/mol) |
-| `TotalEnergyKcal` | `etot`, `total_energy` | Total energy (kcal/mol) |
-| `TemperatureK` | `temp`, `t`, `t_kin` | Instantaneous system temperature (K) |
-| `SoluteTemperatureK` | `tsol`, `solute_t` | Solute temperature (K) |
-| `WaterTemperatureK` | `twat`, `water_t` | Solvent temperature (K) |
-| `PressureBar` | `pressure`, `p`, `p_bar` | Instantaneous pressure (bar) |
-| `BoxVolume` | `vol`, `volume` | Simulation cell volume (Å³) |
-| `Density` | `density`, `rho` | System density (amu/Å³) |
-| `RadiusOfGyration` | `rg` | Radius of gyration (Å) |
-| `RmsfCa` | `rmsf` | Cα root-mean-square fluctuation (Å) |
-| `TotalSasa` | `sasa`, `total_sasa` | Total solvent-accessible surface area (Å²) |
-| `HydrogenBondCount` | `hbonds`, `hbond_count` | Hydrogen bond count |
-| `Pockets` | `pockets` | Detected binding pockets (top pocket volume in TUI plots) |
-| `LastClampedCount` | `clamped`, `n_clamped` | Atoms clamped in the previous step |
-| `StepCount` / `TimePs` | `step` / `time`, `t_ps` | Current step count / simulation time (ps) |
-
----
-
-## 7. Example Workflows
-
-### Importing from RCSB PDB and Resuming from a Checkpoint
+A `.secs` file is a sequence of commands using:
 
 ```text
-open_pdb 2LYZ ph=7.0 temp=310
+verb positional arguments key=value options
+```
+
+Comments and command separators:
+
+```text
+# Full-line or trailing comment
+// Also supported
+open data/test/2LYZ.cif; plot preset thermo; run 100
+```
+
+Values can be quoted with single or double quotes. Variable expansion uses `$name` or `${name}`:
+
+```text
+let input data/test/2LYZ.cif
+let steps 500
+open $input ph=7.0
+run $steps
+save state "results/step_${steps}.ckpt"
+```
+
+Variables are expanded by the worker before parsing. Expansion is skipped inside single quotes; double-quoted values still expand. `let name=value` and `let name value` are both accepted.
+
+Scripts do not contain loops or conditionals. Compose larger workflows by calling `script other.secs`.
+
+## 4. Loading and checkpoints
+
+```text
+open data/test/2LYZ.cif ph=7.0 temp=310 pressure=0 ionic=0.15 box_pad=10 relax=2000 tolerance=2.0 strict=true
+open_pdb 2LYZ ph=7.0 temp=310 pressure=0 ionic=0.15
+load state results/step100.ckpt
+restore results/step100.ckpt
+save state results/step100.ckpt
+```
+
+`open` accepts:
+
+| Key | Meaning |
+| --- | --- |
+| `ph` | Protonation pH |
+| `temp` / `temp_k` | Temperature |
+| `pressure` / `pressure_bar` | Pressure |
+| `ionic` / `ionic_strength_m` | Ionic strength |
+| `box_pad` / `box_pad_a` | Solvent box padding |
+| `relax` / `relax_iters` | Build relaxation iterations |
+| `tolerance` | Build/structure tolerance |
+| `strict` / `strict_incomplete` | Reject incomplete structures when true |
+
+`open_pdb` uses the network-enabled build to fetch an RCSB structure. Checkpoint files include the engine state, command variables, plot/watch selections, and router settings.
+
+## 5. Simulation control
+
+```text
+equilibrate ramp=300 hold=100 t_start=100 gamma=10 k_restraint=0 restrain_h=false
+equil ramp=300 hold=100
+run             # continuous background integration in the TUI
+run 1000        # synchronous fixed-step run
+step            # one step
+step 25
+pause
+resume
+reset velocities
+reset labels
+```
+
+Runtime parameters:
+
+```text
+set temp 300
+set temp 310 solute=300
+set dt 0.002
+set gamma 1.0
+set pressure 1.0
+set integrator langevin_middle
+set integrator langevin_strong
+set integrator nve
+```
+
+`set pressure 0` disables the barostat. `run N` and `step N` execute synchronously; plain `run` is the continuous TUI worker mode.
+
+Distance restraints:
+
+```text
+restraint add 12 48 8.0 25.0
+restraint clear
+```
+
+Atom indices are zero-based. The restraint is a harmonic distance target `r0` with force constant `k`.
+
+## 6. Plots, watches, measurements, and status
+
+```text
+plot add PotentialEnergyKcal SoluteTemperatureK
+plot remove PotentialEnergyKcal
+plot clear
+plot window 500
 plot preset thermo
-equilibrate ramp=100 hold=50
-run 100
-save state lyz_step100.ckpt
+plot preset structure
+plot preset all5
+watch PotentialEnergyKcal TemperatureK PressureBar RadiusOfGyration
+measure PotentialEnergyKcal RadiusOfGyration TotalSasa
+status
+info
+vars
+env
+help
+help metrics
 ```
 
-Resume later from the exact same engine and interpreter state:
+Presets:
 
-```bash
-spice-engine --state lyz_step100.ckpt
-```
+- `thermo`: potential energy, solute temperature, water temperature;
+- `structure`: radius of gyration, hydrogen bonds, Cα RMSF;
+- `all5`: M1 through M5.
 
-### Running the Included Demo Script
+Metric names are case-insensitive. The current catalog includes M1–M5, energy terms, temperatures, pressure, virial, box/density/charge, ionic strength, structural metrics, coordinates/velocities/forces, SASA, hydrogen bonds, pockets, step/time, and clamp diagnostics. Use `help metrics` or Tab completion for the complete catalog.
 
-`examples/lysozyme_demo.secs` demonstrates loading `data/test/2LYZ.cif`, configuring plots and watched metrics, equilibrating, recording an XTC trajectory, and saving both a PDB frame and a `.ckpt` checkpoint:
+Common aliases:
 
-```bash
-spice-engine -s examples/lysozyme_demo.secs
-```
+| Canonical | Aliases |
+| --- | --- |
+| `PotentialEnergyKcal` | `u`, `energy`, `pe` |
+| `TemperatureK` | `temp`, `t`, `t_kin` |
+| `SoluteTemperatureK` | `tsol`, `solute_t` |
+| `WaterTemperatureK` | `twat`, `water_t` |
+| `PressureBar` | `pressure`, `p`, `p_bar` |
+| `RadiusOfGyration` | `rg` |
+| `RmsfCa` | `rmsf` |
+| `TotalSasa` | `sasa` |
+| `HydrogenBondCount` | `hbonds`, `hbond_count` |
+| `StepCount` | `step`, `steps` |
+| `TimePs` | `time`, `t_ps` |
 
-### Pocket Detection, Docking & Alchemical Free Energy
+## 7. Trajectory recording and export
+
+Enable recording:
 
 ```text
-open_pdb 2LYZ ph=7.0 temp=310
-equilibrate ramp=100 hold=50
-pockets spacing=1.0
-dock ligands/ibuprofen.sdf pocket=1 scoring=vinardo exhaustiveness=8 poses=5 gnina=true export=out_dir
+traj on memory=10 xtc=50 dcd=0 trr=0 out=results/traj prefix=prod flush=100 water=true
 ```
 
-Protein–protein blind/guided docking (`dock_ppi`):
+Options:
+
+| Key | Meaning |
+| --- | --- |
+| `memory` | Keep every Nth frame in memory |
+| `xtc` | Write XTC every N steps; zero disables it |
+| `dcd` | Write DCD every N steps; zero disables it |
+| `trr` | Write TRR every N steps; zero disables it |
+| `out` | Output directory |
+| `prefix` | Output filename prefix |
+| `flush` | Disk queue flush interval |
+| `water` | Include water molecules |
+
+Control recording:
 
 ```text
-dock_ppi partner.cif chain=D rotations=70000 clusters=50 refine=60 zoom=200 export=ppi_out
+traj off
+traj flush
+traj clear
 ```
 
-Alchemical free energy (`fep` + `boresch` ABFE restraints):
+Export in-memory frames:
 
 ```text
-# Solvation / decoupling leg (TI, FEP fwd/bwd, BAR, MBAR + overlap)
+save traj results/trajectory.xtc format=xtc water=false
+save traj results/trajectory.dcd format=dcd water=true
+save frame results/final.pdb format=pdb water=false
+save frame results/final.xtc format=xtc water=false
+```
+
+Supported formats are `pdb`, `dcd`, `xtc`, and `trr`. `save frame` defaults to PDB when no format is given.
+
+## 8. Pockets and small-molecule docking
+
+```text
+pockets spacing=1.0 top=5
+
+dock ligands/ibuprofen.sdf \
+  pocket=1 \
+  scoring=vinardo \
+  exhaustiveness=8 \
+  poses=5 \
+  seed=0 \
+  vdw_scale=1.0 \
+  flex=false \
+  ifd=false \
+  gnina=false \
+  export=results/ibuprofen \
+  out=results/ibuprofen.cif
+```
+
+Instead of a pocket, use an explicit box center:
+
+```text
+dock ligand.pdbqt center=12.0,-4.0,8.5 size=24,24,24 scoring=vina poses=20
+```
+
+Supported `dock` keys include:
+
+| Key | Meaning |
+| --- | --- |
+| `pocket` / `pocket_index` | One-based detected pocket |
+| `center` | `x,y,z` box center |
+| `size` | One number or `x,y,z` box dimensions |
+| `exhaustiveness` / `exh` | Search budget |
+| `poses` / `num_poses` | Pose count |
+| `scoring` / `score` | `vina`, `vinardo`, or `ad4` |
+| `seed` | Random seed |
+| `vdw_scale` / `soft` | vdW scaling |
+| `gnina` | CNN rescoring; needs inference support |
+| `flex` | Flexible docking |
+| `ifd` | Induced-fit docking |
+| `out` | Pose output path |
+| `export` | Docking bundle directory |
+| `score_lua` | Custom ligand scorer where supported |
+| `dump` | Feature dump path |
+
+## 9. Protein-protein docking
+
+```text
+dock_ppi partner.cif \
+  chain=D \
+  rotations=54000 \
+  clusters=50 \
+  refine=60 \
+  zoom=200 \
+  active=10,11,12,25 \
+  rec_anm_modes=2 \
+  max_conformers=2 \
+  rec_anm_rmsd=1.2 \
+  lig_anm_modes=0 \
+  lig_anm_rmsd=1.0 \
+  adaptive_sampling=true \
+  auto_route=true \
+  score_lua=examples/ppi_score_tuned.lua \
+  dump=results/ppi_features.jsonl \
+  export=results/ppi \
+  out=results/ppi.cif
+```
+
+The current command accepts one ligand structure plus an optional `chain`; the current receptor is taken from the loaded engine structure. Important keys:
+
+- `rotations`: SO(3) sample budget;
+- `clusters`: maximum output/refinement clusters;
+- `refine`: 6-DOF refinement steps;
+- `zoom`: local SO(3) zoom seeds;
+- `active`: zero-based active residue indices;
+- `rec_anm_modes`, `max_conformers`, `rec_anm_rmsd`: unbound receptor ensemble;
+- `lig_anm_modes`, `lig_anm_rmsd`: ligand flexibility;
+- `adaptive_sampling`: enable adaptive FFT budgets;
+- `auto_route`: enable PocketBalanced/SurfaceChem routing;
+- `score_lua`: external Lua ranker;
+- `dump`: JSONL feature dump;
+- `out`: mmCIF output;
+- `export`: mmCIF + ChimeraX bundle directory.
+
+For unbound docking, compare the same run with `rec_anm_modes=0` before increasing the ensemble size. See [`docking.md`](docking.md) for the ensemble strategy and [`custom_scoring.md`](custom_scoring.md) for Lua fields.
+
+## 10. PPI router controls
+
+Inspect or change router thresholds:
+
+```text
+ppi_router show
+ppi_router reset
+ppi_router set cv_global=22.0 sasa_elec=0.0008
+```
+
+The accepted keys are the router configuration names exposed by the parser. Use `ppi_router show` first, then change one threshold at a time and record the resulting route (`Bal`, `Elec`, or `Hyd`).
+
+## 11. Alchemical workflows
+
+FEP/TI/BAR/MBAR control:
+
+```text
 fep mode=decouple mol=0 windows=12 equil=200 prod=500 interval=10 temp=298.15
+fep mode=restraint mol=0 lambdas=0.0,0.1,0.2,0.4,0.6,0.8,1.0 equil=200 prod=500 temp=298.15
+```
 
-# Complex Boresch 6-DOF restraint setup + restraint leg
+Supported `fep` keys include `mode`, `mol`/`mol_idx`, `windows`, `lambdas`, `equil`/`equil_steps`, `prod`/`prod_steps`, `interval`/`sample_interval`, and `temp`/`temp_k`.
+
+Boresch restraints:
+
+```text
 boresch auto mol=0 kr=10 kang=10 lambda=1.0 temp=298.15
-fep mode=restraint mol=0 lambdas=0.0,0.1,0.2,0.4,0.6,0.8,1.0 equil=200 prod=500
+boresch set anchors=0,1,2,10,11,12 kr=12 kang=8 lambda=1.0 temp=298.15
 boresch status temp=298.15
 boresch clear
 ```
+
+`boresch set` requires six zero-based anchors: three receptor atoms followed by three ligand atoms. Use `boresch auto` when the automatic anchor selection is appropriate.
+
+## 12. Scripts and reusable workflows
+
+A complete script can combine all command families:
+
+```text
+# run.secs
+let input data/test/2LYZ.cif
+let output results/lyz
+
+open $input ph=7.0 temp=310 ionic=0.15 relax=2000
+plot preset thermo
+watch u temp tsol pressure rg
+
+equilibrate ramp=300 hold=100
+traj on xtc=100 out=$output prefix=production water=false
+run 5000
+traj flush
+save frame ${output}/final.pdb format=pdb water=false
+save state ${output}/final.ckpt
+status
+```
+
+Run it in the TUI:
+
+```bash
+spice-engine --script run.secs
+```
+
+Run it in CI/HPC mode:
+
+```bash
+spice-engine --headless --script run.secs > run.log 2>&1
+```
+
+Call another script from a script:
+
+```text
+script equilibration.secs
+script production.secs
+```
+
+A parse or execution error prints `ERROR line N: ...` and stops the current script. Commands before the error may already have changed the engine, so save checkpoints at meaningful boundaries.
+
+## 13. Help and completion
+
+The command parser itself is the source of truth for syntax. In the TUI or REPL:
+
+```text
+help
+help metrics
+```
+
+Use Tab after a verb or option key. If a command is rejected, copy the `usage:` line from the error output; it reflects the accepted parser form for the installed binary.
+
+## 14. Troubleshooting
+
+- **`--headless requires ...`**: provide `--script FILE` or `--cmd COMMAND`.
+- **`unknown Metric`**: use the canonical metric name or an alias shown by `help metrics`.
+- **`open_pdb` cannot fetch**: build with the default `network` feature and check network access.
+- **Docking says feature required**: rebuild with `--features tui` or `--features dock`.
+- **GNINA says inference required**: rebuild with the `inference` feature.
+- **Script stops at a line**: inspect `ERROR line N`; quote paths containing spaces.
+- **TUI does not respond during build/docking**: check the status badge; those operations run in the worker and may take time.
+- **Numerical crash**: inspect the log, lower timestep/gamma aggressiveness, restore the last checkpoint, and use `reset velocities` before retrying.

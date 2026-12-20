@@ -1,10 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead};
-use std::thread;
 use std::sync::mpsc::{Receiver, Sender};
+use std::thread;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+#[cfg(not(unix))]
+use ratatui::DefaultTerminal;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::Marker;
@@ -12,9 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Axis, Block, Borders, Chart, Dataset, GraphType, List, ListItem, Paragraph, Row, Table,
 };
-#[cfg(not(unix))]
-use ratatui::DefaultTerminal;
-use spice_engine::command::{CommandSession, OpenArgs, complete_command, format_metric_line, metric_canonical_name};
+use spice_engine::command::{CommandSession, OpenArgs, complete_command, metric_canonical_name};
 use spice_engine::metrics::Metric;
 
 use super::Cli;
@@ -132,7 +132,10 @@ pub(super) fn longest_common_prefix(items: &[String]) -> Option<String> {
     let first = items.first()?;
     let mut prefix = first.clone();
     for s in &items[1..] {
-        while !s.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()) {
+        while !s
+            .to_ascii_lowercase()
+            .starts_with(&prefix.to_ascii_lowercase())
+        {
             prefix.pop()?;
         }
     }
@@ -261,7 +264,10 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
     let status = match &app.snapshot.engine_status {
         EngineStatus::Crashed(err) => Span::styled(
             format!(" Engine: CRASHED: {err} "),
-            Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Red)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Idle => Span::styled(
             " Engine: IDLE ",
@@ -269,35 +275,59 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
         ),
         EngineStatus::Downloading(id) => Span::styled(
             format!(" Engine: DOWNLOADING {id} "),
-            Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Building => Span::styled(
             " Engine: BUILDING ",
-            Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Loading => Span::styled(
             " Engine: LOADING ",
-            Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Equilibrating => Span::styled(
             " Engine: EQUILIBRATING ",
-            Style::default().fg(Color::White).bg(Color::Magenta).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Running => Span::styled(
             " Engine: RUNNING ",
-            Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Paused => Span::styled(
             " Engine: PAUSED ",
-            Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Saving => Span::styled(
             " Engine: SAVING ",
-            Style::default().fg(Color::White).bg(Color::Blue).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
         ),
         EngineStatus::Docking => Span::styled(
             " Engine: DOCKING ",
-            Style::default().fg(Color::White).bg(Color::Magenta).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
         ),
     };
 
@@ -313,7 +343,9 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
     let header_line = Line::from(vec![
         Span::styled(
             format!(" SPICE Engine v{} ", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw("│ "),
         Span::raw(format!(
@@ -357,9 +389,16 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
         .iter()
         .map(|(k, v)| Row::new(vec![k.clone(), v.clone()]))
         .collect();
-    let table = Table::new(rows, [Constraint::Percentage(52), Constraint::Percentage(48)])
-        .block(Block::default().borders(Borders::ALL).title(" Watch Metrics "))
-        .column_spacing(1);
+    let table = Table::new(
+        rows,
+        [Constraint::Percentage(52), Constraint::Percentage(48)],
+    )
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Watch Metrics "),
+    )
+    .column_spacing(1);
     f.render_widget(table, right[0]);
 
     // Logs
@@ -399,7 +438,12 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
         )));
     }
     cmd_lines.push(Line::from(vec![
-        Span::styled("> ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "> ",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(&app.input),
     ]));
     let cmd_box = Paragraph::new(cmd_lines).block(
@@ -529,7 +573,6 @@ pub(super) fn init_worker_state_from_cli(cli: &Cli, tx: &Sender<WorkerMsg>) -> W
     }
     state
 }
-
 
 pub(super) fn run_tui_with_redirect(
     cmd_tx: Sender<WorkerCmd>,
