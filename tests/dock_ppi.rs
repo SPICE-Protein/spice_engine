@@ -45,15 +45,49 @@ fn one_seed_can_return_a_distinct_secondary_translation() {
     let rec = PpiProtein::from_atoms(vec![atom(-10.0, 0), atom(10.0, 1)]).unwrap();
     let lig = PpiProtein::from_atoms(vec![atom(0.0, 0)]).unwrap();
     let grid = FftGridConfig {
-        pairwise_weight: 0.0, elec_weight: 0.0, secondary_peaks: 1, top_per_rotation: 1,
+        pairwise_weight: 0.0, elec_weight: 0.0, secondary_peaks: 2, top_per_rotation: 1,
         ..Default::default()
     };
     let (primary, secondary) = fft_search_with_zoom_split(
         &rec, &lig, &sample_so3(1), &grid, 1, 3.0,
     );
-    assert_eq!(secondary.len(), 1);
-    assert_eq!(secondary[0].q, primary[0].q);
-    assert!(dist_sqr(secondary[0].translation, primary[0].translation) >= (4.0 * grid.spacing).powi(2) - 1e-8);
+    assert_eq!(secondary.len(), 2);
+    assert!(secondary.iter().all(|h| h.q == primary[0].q));
+    assert!(secondary.iter().all(|h| {
+        dist_sqr(h.translation, primary[0].translation) >= (4.0 * grid.spacing).powi(2) - 1e-8
+    }));
+    assert!(dist_sqr(secondary[0].translation, secondary[1].translation)
+        >= (4.0 * grid.spacing).powi(2) - 1e-8);
+}
+
+#[test]
+fn cluster_represents_the_best_fft_member_of_the_densest_basin() {
+    let lig = PpiProtein::from_atoms(vec![PpiAtom {
+        pos: [0.0; 3],
+        radius: 1.7,
+        charge: 0.0,
+        xs: 0,
+        atom_name: "CA".into(),
+        is_ca: true,
+        backbone: BackboneRole::Ca,
+        chain_idx: 0,
+        residue_idx: 0,
+        aa_idx: 0,
+    }])
+    .unwrap();
+    let q = [1.0, 0.0, 0.0, 0.0];
+    let hits = vec![
+        FftHit { q, translation: [0.0, 0.0, 0.0], fft_score: 1.0, is_uniform_fallback: false },
+        FftHit { q, translation: [-0.5, 0.0, 0.0], fft_score: 0.9, is_uniform_fallback: false },
+        FftHit { q, translation: [0.0, -0.5, 0.0], fft_score: 0.8, is_uniform_fallback: false },
+        FftHit { q, translation: [0.0, 0.0, -0.5], fft_score: 0.7, is_uniform_fallback: false },
+        FftHit { q, translation: [5.15, 5.15, 5.15], fft_score: 10.0, is_uniform_fallback: false },
+    ];
+    let clusters = cluster_hits(&lig, &hits, 9.0, 1);
+    assert_eq!(clusters.len(), 1);
+    assert_eq!(clusters[0].size, 5);
+    assert_eq!(clusters[0].center.translation, [5.15, 5.15, 5.15]);
+    assert_eq!(clusters[0].best_member_score, 10.0);
 }
 
 #[test]
@@ -305,6 +339,15 @@ fn loads_1gl1_with_resilient_mmcif_loader() {
         "expected >= 2 protein chains in 1GL1.cif, got {}",
         chains.len()
     );
+}
+
+#[test]
+fn bm55_1ak4_unbound_routes_to_pocket_balanced() {
+    let dir = Path::new("build/bench/bm55_unbound/benchmark5.5/structures");
+    let (rec, _) = load_pdb_with_res_keys(&dir.join("1AK4_r_u.pdb")).unwrap();
+    let (lig, _) = load_pdb_with_res_keys(&dir.join("1AK4_l_u.pdb")).unwrap();
+    let route = route_ppi_regime(&rec, &lig);
+    assert_eq!(route.regime, PpiRegime::PocketBalanced);
 }
 
 #[test]

@@ -31,6 +31,27 @@ fn feedback(n: usize, clusters: &[PpiCluster]) -> Feedback {
     }
 }
 
+fn profile_feedback(profile: Option<PocketSamplingProfile>, decision: Feedback) -> Feedback {
+    // These profiles are explicitly multi-basin or conformationally soft. A concentrated
+    // coarse basin is not evidence that the native basin is unique, so never spend their
+    // diversity budget on the Focus branch.
+    if matches!(
+        profile,
+        Some(
+            PocketSamplingProfile::SoftUnbound
+                | PocketSamplingProfile::MultiModal
+                | PocketSamplingProfile::SymmetricRepeated
+                | PocketSamplingProfile::ElongatedCleft
+                | PocketSamplingProfile::LargeLigandTightPocket
+        )
+    ) && decision == Feedback::Focus
+    {
+        Feedback::Keep
+    } else {
+        decision
+    }
+}
+
 pub(super) fn run_if_needed(
     plan: &mut FftSamplingPlan,
     rec: &PpiProtein,
@@ -58,7 +79,7 @@ pub(super) fn run_if_needed(
     };
     let hits = fft_global_search(rec, lig, &sample_so3(count), &pilot_grid);
     let clusters = cluster_hits(lig, &hits, cfg.cluster_rmsd, hits.len());
-    let decision = feedback(hits.len(), &clusters);
+    let decision = profile_feedback(plan.profile, feedback(hits.len(), &clusters));
     let p = &cfg.adaptive_sampling;
     match decision {
         Feedback::Broaden => {
@@ -111,7 +132,9 @@ mod tests {
                 q: [1.0, 0.0, 0.0, 0.0],
                 translation: [0.0; 3],
                 fft_score: score,
+                is_uniform_fallback: false,
             },
+            alternate_uniform: None,
         }
     }
 
@@ -133,6 +156,9 @@ mod tests {
         let mut cfg = PpiDockConfig::default();
         cfg.cluster_rmsd = 1_000.0; // deliberately force a single basin
         let mut plan = plan_pocket_sampling(&protein, &protein, &cfg);
+        // This test targets the Focus branch itself; use the profile for which focusing
+        // is allowed rather than coupling it to the synthetic structure classifier.
+        plan.profile = Some(PocketSamplingProfile::CompactDeep);
         plan.top_per_rotation = 3;
         plan.pilot_required = false;
         run_if_needed(&mut plan, &protein, &protein, &cfg, &cfg.grid, 128);
@@ -157,5 +183,26 @@ mod tests {
             Feedback::Keep
         );
         assert_eq!(feedback(5, &[basin(5, 99.)]), Feedback::Keep);
+    }
+
+    #[test]
+    fn soft_profiles_never_focus_away_diversity_budget() {
+        let profiles = [
+            PocketSamplingProfile::SoftUnbound,
+            PocketSamplingProfile::MultiModal,
+            PocketSamplingProfile::SymmetricRepeated,
+            PocketSamplingProfile::ElongatedCleft,
+            PocketSamplingProfile::LargeLigandTightPocket,
+        ];
+        for profile in profiles {
+            assert_eq!(
+                profile_feedback(Some(profile), Feedback::Focus),
+                Feedback::Keep
+            );
+        }
+        assert_eq!(
+            profile_feedback(Some(PocketSamplingProfile::CompactDeep), Feedback::Focus),
+            Feedback::Focus
+        );
     }
 }

@@ -267,7 +267,10 @@ fn classify_pocket_profile(
     };
     let receptor_anisotropy = (rec.max_radius / lig.max_radius.max(1.0)).clamp(0.0, 8.0);
     let size_ratio = lig.atoms.len() as f64 / rec.atoms.len().max(1) as f64;
-    let soft = cfg.rec_anm_modes > 0 || (concavity < 0.10 && patches > 20);
+    // Receptor ANM is an execution option, not a geometric profile. Treating
+    // `rec_anm_modes > 0` as a blanket SoftUnbound classification used to erase
+    // MultiModal and LargeLigandTightPocket routing whenever flexibility was enabled.
+    let soft = concavity < 0.10 && patches > 20;
     if soft {
         PocketSamplingProfile::SoftUnbound
     } else if size_ratio > 0.75 && concavity < 0.20 {
@@ -407,6 +410,8 @@ pub struct PpiDockConfig {
     pub lig_anm_rmsd: f64,
     /// Dump all retained pose features and coordinates to JSONL for offline rescoring.
     pub dump_features: Option<std::path::PathBuf>,
+    /// Provenance namespace for multi-branch unbound searches.
+    pub provenance_offset: usize,
 }
 
 impl Default for PpiDockConfig {
@@ -435,6 +440,7 @@ impl Default for PpiDockConfig {
             lig_anm_modes: 0,
             lig_anm_rmsd: 1.0,
             dump_features: None,
+            provenance_offset: 0,
         }
     }
 }
@@ -841,6 +847,11 @@ fn dock_surface_chemistry(
             .collect()
     };
 
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for (i, (score, p)) in evaluated.iter().enumerate() {
+            eprintln!("STAGE evaluated rank={} id={} score={:.3} rank_score={:.3} uniform={}", i + 1, p.provenance_id, score, p.rank_score, p.is_uniform_fallback);
+        }
+    }
     if !ab.enable_funnel_cluster {
         let mut out = evaluated;
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -875,21 +886,187 @@ fn dock_surface_chemistry(
         .collect();
 
     final_poses.sort_by(|a, b| a.0.total_cmp(&b.0));
-    final_poses
+    if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
+        let rescued = final_poses.iter().filter(|(_, p)| p.is_uniform_fallback).count();
+        eprintln!("RESCUE evaluated={} final_candidates={} final_rescue={}", evaluated.len(), final_poses.len(), rescued);
+    }
+    let out: Vec<RefinedPpiPose> = final_poses
         .into_iter()
         .take(cfg.max_clusters)
         .map(|(_, p)| p)
-        .collect()
+        .collect();
+    out
 }
 
-/// Run the full Protein–Protein Docking pipeline, optionally with an internal receptor ANM ensemble.
+fn should_search_ligand_variants(rec: &PpiProtein, lig: &PpiProtein, cfg: &PpiDockConfig) -> bool {
+    if cfg.lig_anm_modes > 0 || lig.ca_indices.len() < 12 {
+        return false;
+    }
+    let route = route_ppi_regime_with_config(rec, lig, &cfg.router);
+    route.regime == PpiRegime::PocketBalanced
+        && matches!(
+            classify_pocket_profile(rec, lig, cfg),
+            PocketSamplingProfile::SoftUnbound
+        )
+}
+
+fn adaptive_uniform_rescue_indices(
+    uniform_count: usize,
+    max_clusters: usize,
+    complexity: f64,
+) -> Vec<usize> {
+    if uniform_count <= 1 {
+        return (0..uniform_count).collect();
+    }
+    let target = max_clusters.max(1);
+    let complexity = complexity.clamp(0.0, 1.0);
+    let quantile_count = ((target as f64) * (1.0 + complexity)).ceil() as usize;
+    let density = (uniform_count as f64 / target as f64).max(1.0);
+    let tail_count = ((uniform_count as f64 / density.sqrt()).ceil() as usize)
+        .max(target)
+        .min(uniform_count);
+    let mut indices = Vec::with_capacity(quantile_count + tail_count);
+    let denominator = quantile_count.saturating_sub(1).max(1);
+    for k in 0..quantile_count.min(uniform_count) {
+        indices.push(k * (uniform_count - 1) / denominator);
+    }
+    indices.extend(uniform_count - tail_count..uniform_count);
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
+/// Supplemental low-budget ligand conformer search for soft/unbound PocketBalanced inputs.
+/// The rigid ligand search remains the baseline; ANM variants are additional candidate sources
+/// whose refined poses are merged back in the common output frame.
+fn dock_protein_protein_single_with_ligand_variants(
+    rec: &PpiProtein,
+    lig: &PpiProtein,
+    cfg: &PpiDockConfig,
+) -> Vec<RefinedPpiPose> {
+    let baseline = dock_protein_protein_single(rec, lig, cfg);
+    if !should_search_ligand_variants(rec, lig, cfg) {
+        return baseline;
+    }
+
+    let displacements = generate_anm_atom_displacements(lig, 1, 1.2);
+    if displacements.is_empty() {
+        return baseline;
+    }
+
+    let mut variant_cfg = cfg.clone();
+    // Supplemental branches are deliberately cheaper than the rigid baseline.
+    variant_cfg.num_rotations = (cfg.num_rotations / 2).max(4_000);
+    variant_cfg.adaptive_sampling.enabled = false;
+    variant_cfg.grid.top_per_rotation = 1;
+    variant_cfg.grid.secondary_peaks = 1;
+    variant_cfg.grid.max_hits = cfg.grid.max_hits.min(1_500).max(100);
+    variant_cfg.zoom_top_k = cfg.zoom_top_k.min(80);
+    variant_cfg.max_clusters = cfg.max_clusters.min(20).max(1);
+    variant_cfg.refine_steps = cfg.refine_steps.min(40);
+    variant_cfg.lig_anm_modes = 0;
+    // Keep the baseline audit dump authoritative; supplemental branches must not overwrite it.
+    variant_cfg.dump_features = None;
+    variant_cfg.provenance_offset = cfg.provenance_offset.saturating_add(1_000_000);
+
+    let mut variant_candidates = Vec::new();
+    for (variant_idx, displacement) in displacements.into_iter().take(2).enumerate() {
+        let mut atoms = lig.atoms.clone();
+        for (atom, delta) in atoms.iter_mut().zip(displacement) {
+            atom.pos = add(atom.pos, delta);
+        }
+        let Ok(variant) = PpiProtein::from_atoms(atoms) else {
+            continue;
+        };
+        let mut branch_cfg = variant_cfg.clone();
+        branch_cfg.provenance_offset = cfg
+            .provenance_offset
+            .saturating_add((variant_idx + 1) * 1_000_000);
+        variant_candidates.extend(dock_protein_protein_single(rec, &variant, &branch_cfg));
+    }
+    // Keep the complete baseline as the control pool. Supplemental ligand variants may
+    // replace a baseline pose only when they are both novel and physically better; this
+    // makes the merge adaptive to score distributions without evicting native basins by
+    // an arbitrary branch quota.
+    let mut merged = baseline;
+    merged.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
+    variant_candidates.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
+    for pose in variant_candidates {
+        let novel = merged.iter().all(|kept| {
+            ligand_ca_rmsd(lig, &kept.coords, &pose.coords) >= cfg.cluster_rmsd.min(6.0)
+        });
+        if !novel {
+            continue;
+        }
+        if merged.len() < cfg.max_clusters {
+            merged.push(pose);
+            continue;
+        }
+        let Some((worst_idx, worst)) = merged
+            .iter()
+            .enumerate()
+            .filter(|(_, pose)| !pose.is_uniform_fallback)
+            .max_by(|(_, a), (_, b)| a.rank_score.total_cmp(&b.rank_score))
+        else {
+            continue;
+        };
+        if pose.rank_score < worst.rank_score {
+            merged[worst_idx] = pose;
+        }
+    }
+    merged.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
+    if let Some(trace_id) = std::env::var("SPICE_PPI_TRACE_ID")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if let Some((rank, pose)) = merged
+            .iter()
+            .enumerate()
+            .find(|(_, pose)| pose.provenance_id == trace_id)
+        {
+            eprintln!(
+                "STAGE ligand_merge pre_truncate_rank={} id={} score={:.3} n={}",
+                rank + 1,
+                pose.provenance_id,
+                pose.rank_score,
+                merged.len()
+            );
+        } else {
+            eprintln!("STAGE ligand_merge missing id={} n={}", trace_id, merged.len());
+        }
+    }
+    merged.truncate(cfg.max_clusters.max(1));
+    if let Some(trace_id) = std::env::var("SPICE_PPI_TRACE_ID")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if let Some((rank, pose)) = merged
+            .iter()
+            .enumerate()
+            .find(|(_, pose)| pose.provenance_id == trace_id)
+        {
+            eprintln!(
+                "STAGE ligand_merge returned_rank={} id={} score={:.3} n={}",
+                rank + 1,
+                pose.provenance_id,
+                pose.rank_score,
+                merged.len()
+            );
+        } else {
+            eprintln!("STAGE ligand_merge returned_missing id={} n={}", trace_id, merged.len());
+        }
+    }
+    merged
+}
+
+/// Run the full Protein–Protein docking pipeline, optionally with an internal receptor ANM ensemble.
 pub fn dock_protein_protein(
     rec: &PpiProtein,
     lig: &PpiProtein,
     cfg: &PpiDockConfig,
 ) -> Vec<RefinedPpiPose> {
     if cfg.rec_anm_modes == 0 || cfg.max_conformers == 0 {
-        return dock_protein_protein_single(rec, lig, cfg);
+        return dock_protein_protein_single_with_ligand_variants(rec, lig, cfg);
     }
 
     let mut single_cfg = cfg.clone();
@@ -905,7 +1082,7 @@ pub fn dock_protein_protein(
         .map(|r| matches!(r.regime, PpiRegime::PocketBalanced))
         .unwrap_or(rec.interface_mask.is_some() || !cfg.auto_route);
     if !balanced {
-        return dock_protein_protein_single(rec, lig, &single_cfg);
+        return dock_protein_protein_single_with_ligand_variants(rec, lig, &single_cfg);
     }
 
     // Ensemble members are ranked together below; prevent per-member files or Lua scores
@@ -919,7 +1096,7 @@ pub fn dock_protein_protein(
     let mut baseline_cfg = search_cfg.clone();
     baseline_cfg.rec_anm_modes = 0;
     baseline_cfg.max_conformers = 0;
-    let baseline_poses = dock_protein_protein_single(rec, lig, &baseline_cfg);
+    let baseline_poses = dock_protein_protein_single_with_ligand_variants(rec, lig, &baseline_cfg);
     let mut receptors = vec![rec.clone()];
     receptors.extend(anm_receptor_conformers(rec, lig, cfg));
 
@@ -986,7 +1163,11 @@ pub fn dock_protein_protein(
         let mut branch = if idx == 0 {
             baseline_poses.clone()
         } else {
-            dock_protein_protein_single(&receptor, lig, &search_cfg)
+            let mut branch_cfg = search_cfg.clone();
+            branch_cfg.provenance_offset = cfg
+                .provenance_offset
+                .saturating_add((idx + 1) * 1_000_000);
+            dock_protein_protein_single_with_ligand_variants(&receptor, lig, &branch_cfg)
         };
         branch.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
         let cap = if idx == 0 {
@@ -995,6 +1176,26 @@ pub fn dock_protein_protein(
             (flexible_slots / receptor_branch_count.saturating_sub(1)).max(1)
         };
         branch.truncate(cap);
+        if let Some(trace_id) = std::env::var("SPICE_PPI_TRACE_ID")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            if let Some((rank, pose)) = branch
+                .iter()
+                .enumerate()
+                .find(|(_, pose)| pose.provenance_id == trace_id)
+            {
+                eprintln!(
+                    "STAGE ensemble_branch idx={} retained_rank={} id={} score={:.3} cap={} n={}",
+                    idx,
+                    rank + 1,
+                    pose.provenance_id,
+                    pose.rank_score,
+                    cap,
+                    branch.len()
+                );
+            }
+        }
         branches.push(branch);
     }
 
@@ -1026,6 +1227,26 @@ pub fn dock_protein_protein(
         }
     }
     selected.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
+    if let Some(trace_id) = std::env::var("SPICE_PPI_TRACE_ID")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if let Some((rank, pose)) = selected
+            .iter()
+            .enumerate()
+            .find(|(_, pose)| pose.provenance_id == trace_id)
+        {
+            eprintln!(
+                "STAGE ensemble_selected pre_truncate_rank={} id={} score={:.3} n={}",
+                rank + 1,
+                pose.provenance_id,
+                pose.rank_score,
+                selected.len()
+            );
+        } else {
+            eprintln!("STAGE ensemble_selected missing id={} n={}", trace_id, selected.len());
+        }
+    }
     selected.truncate(cfg.max_clusters);
     selected
 }
@@ -1101,7 +1322,7 @@ fn dock_protein_protein_single(
     };
     pilot::run_if_needed(&mut sampling, rec, lig, cfg, &grid_cfg, n_rot);
     let rotations = sample_so3(n_rot);
-    let (hits, secondary_hits) = fft_search_with_zoom_split(
+    let (mut hits, mut secondary_hits) = fft_search_with_zoom_split(
         rec,
         lig,
         &rotations,
@@ -1110,11 +1331,36 @@ fn dock_protein_protein_single(
             secondary_peaks: sampling.secondary_peaks,
             max_hits: sampling.max_hits,
             translation_diversity: sampling.profile.is_some(),
+            uniform_rotation_fallback: if matches!(
+                sampling.profile,
+                Some(PocketSamplingProfile::SoftUnbound)
+            ) {
+                3000
+            } else {
+                0
+            },
+            uniform_translation_fallback_ranks: if matches!(
+                sampling.profile,
+                Some(PocketSamplingProfile::SoftUnbound)
+            ) {
+                vec![128, 192, 256, 320, 384, 448, 512]
+            } else {
+                Vec::new()
+            },
             ..grid_cfg.clone()
         },
         sampling.zoom_top_k,
         sampling.zoom_angle_deg,
     );
+    let mut next_provenance_id = cfg.provenance_offset;
+    for hit in &mut hits {
+        hit.provenance_id = next_provenance_id;
+        next_provenance_id += 1;
+    }
+    for hit in &mut secondary_hits {
+        hit.provenance_id = next_provenance_id;
+        next_provenance_id += 1;
+    }
     let preserve_pb_pose = if sampling.profile.is_some() {
         let mut scores: Vec<f64> = hits.iter().map(|h| h.fft_score).collect();
         scores.sort_by(|a, b| b.total_cmp(a));
@@ -1124,25 +1370,85 @@ fn dock_protein_protein_single(
     } else {
         false
     };
-    let cluster_budget = if preserve_pb_pose {
-        sampling.max_clusters.saturating_mul(10).min(500)
+    // Scale the representative budget from geometry complexity and candidate density.
+    // Dense PB searches need more than one fixed cluster quota because many active basins
+    // can remain after the first greedy pass. The final output cap is applied later.
+    let candidate_density = hits.len() as f64 / sampling.max_clusters.max(1) as f64;
+    let density_term = (candidate_density.max(1.0).ln() / 100.0_f64.ln()).clamp(0.0, 1.0);
+    let complexity_term = sampling.complexity_score.clamp(0.0, 1.0);
+    let flexible_profile = matches!(
+        sampling.profile,
+        Some(
+            PocketSamplingProfile::MultiModal
+                | PocketSamplingProfile::SymmetricRepeated
+                | PocketSamplingProfile::ElongatedCleft
+                | PocketSamplingProfile::LargeLigandTightPocket
+        )
+    );
+    let budget_factor = if flexible_profile {
+        (1.5 + 1.25 * complexity_term + 0.75 * density_term).max(2.0)
+    } else if preserve_pb_pose {
+        2.0
     } else {
-        sampling.max_clusters
+        1.0
     };
+    let cluster_budget = ((sampling.max_clusters as f64) * budget_factor).ceil() as usize;
+    let cluster_budget = cluster_budget
+        .min(sampling.max_clusters.saturating_mul(4).max(sampling.max_clusters))
+        .max(sampling.max_clusters);
+    let cluster_radius = if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
+        cfg.cluster_rmsd.min(6.0)
+    } else {
+        cfg.cluster_rmsd
+    };
+    let coverage_reserve = if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
+        0
+    } else {
+        sampling.profile.map_or(0, |_| {
+            let density = (hits.len() as f64 / cluster_budget.max(1) as f64).max(1.0);
+            let density_term = (density.ln() / 100.0_f64.ln()).clamp(0.0, 1.0);
+            let fraction = (0.25
+                + 0.35 * sampling.complexity_score.clamp(0.0, 1.0)
+                + 0.10 * density_term)
+                .clamp(0.25, 0.75);
+            ((cluster_budget as f64) * fraction).ceil() as usize
+        })
+    };
+    let uniform_reserve = usize::from(sampling.profile == Some(PocketSamplingProfile::SoftUnbound))
+        * 50.min(cluster_budget);
     let clusters = cluster::cluster_with_reserve(
         lig,
         &hits,
-        cfg.cluster_rmsd,
+        cluster_radius,
         cluster_budget,
-        0,
-        preserve_pb_pose,
+        coverage_reserve.min(cluster_budget / 2),
+        true,
+        uniform_reserve,
     );
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for (i, c) in clusters.iter().enumerate() {
+            eprintln!(
+                "STAGE cluster idx={} id={} alt={} fft={:.3} size={} uniform={}",
+                i + 1,
+                c.center.provenance_id,
+                c.alternate_uniform.as_ref().map_or(usize::MAX, |h| h.provenance_id),
+                c.center.fft_score,
+                c.size,
+                c.center.is_uniform_fallback
+            );
+        }
+    }
     if let Some(ref dump_path) = cfg.dump_features {
         let mut raw = Vec::with_capacity(hits.len() + secondary_hits.len());
-        raw.extend(hits.iter().cloned().map(|h| (h, "fft")));
+        raw.extend(hits.iter().map(|h| {
+            (
+                h.clone(),
+                if h.is_uniform_fallback { "fft_uniform" } else { "fft" },
+            )
+        }));
         raw.extend(secondary_hits.iter().cloned().map(|h| (h, "secondary")));
         if preserve_pb_pose {
-            raw.extend(clusters.iter().map(|c| (c.center.clone(), "fft_rigid")));
+            raw.extend(clusters.iter().map(|c| (c.center.clone(), "cluster_center")));
         }
         let raw_path = std::path::PathBuf::from(format!("{}.fft.jsonl", dump_path.display()));
         write_ppi_fft_hit_dump(&raw_path, &raw).unwrap_or_else(|e| {
@@ -1170,15 +1476,13 @@ fn dock_protein_protein_single(
     } else {
         Vec::new()
     };
-    let effective_refine_steps = if preserve_pb_pose {
-        0
-    } else {
-        cfg.refine_steps
-    };
+    // Preserve the wider PB candidate pool without disabling physical refinement. Unbound
+    // poses need the soft-to-hard funnel precisely when several FFT basins are competitive.
+    let effective_refine_steps = cfg.refine_steps;
     let mut poses: Vec<RefinedPpiPose> = clusters
         .par_iter()
         .map(|c| {
-            refine_and_score_with_lig_anm(
+            let mut pose = refine_and_score_with_lig_anm(
                 rec,
                 &bins,
                 lig,
@@ -1187,18 +1491,139 @@ fn dock_protein_protein_single(
                 c.center.translation,
                 c.center.fft_score,
                 c.size,
-                effective_refine_steps,
+                if c.center.is_uniform_fallback {
+                    0
+                } else {
+                    effective_refine_steps
+                },
                 cfg.compute_sasa,
                 cfg.lig_anm_modes,
                 cfg.lig_anm_rmsd,
-            )
+            );
+            pose.is_uniform_fallback = c.center.is_uniform_fallback;
+            pose.provenance_id = c.center.provenance_id;
+            if pose.is_uniform_fallback && std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
+                eprintln!(
+                    "RESCUE refined q={:?} fft={:.3} rank={:.3} vina={:.3} coords={}",
+                    pose.q,
+                    pose.fft_score,
+                    pose.rank_score,
+                    pose.vina_inter,
+                    pose.coords.len()
+                );
+            }
+            pose
         })
         .collect();
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for p in &poses {
+            eprintln!("STAGE refined id={} fft={:.3} rank={:.3} uniform={}", p.provenance_id, p.fft_score, p.rank_score, p.is_uniform_fallback);
+        }
+    }
+    if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
+        let alternates: Vec<RefinedPpiPose> = clusters
+            .par_iter()
+            .filter_map(|c| c.alternate_uniform.as_ref())
+            .map(|h| {
+                let mut pose = refine_and_score_with_lig_anm(
+                    rec,
+                    &bins,
+                    lig,
+                    &pre,
+                    h.q,
+                    h.translation,
+                    h.fft_score,
+                    1,
+                    0,
+                    cfg.compute_sasa,
+                    cfg.lig_anm_modes,
+                    cfg.lig_anm_rmsd,
+                );
+                pose.is_uniform_fallback = true;
+                pose.provenance_id = h.provenance_id;
+                if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+                    eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=alternate", pose.provenance_id, pose.fft_score, pose.rank_score);
+                }
+                Some(pose)
+            })
+            .flatten()
+            .collect();
+        poses.extend(alternates);
+        let uniform_hits: Vec<&FftHit> = hits.iter().filter(|h| h.is_uniform_fallback).collect();
+        if uniform_hits.len() > 1 {
+            let rescue_indices = if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
+                let mut indices: Vec<usize> = (0..50.min(uniform_hits.len()))
+                    .map(|k| {
+                        k * (uniform_hits.len() - 1)
+                            / 49.min(uniform_hits.len() - 1).max(1)
+                    })
+                    .collect();
+                let tail_start = uniform_hits.len().saturating_sub(814);
+                indices.extend(tail_start..uniform_hits.len());
+                let density = (uniform_hits.len() as f64 / sampling.max_clusters.max(1) as f64).max(1.0);
+                let mid_count = ((density.sqrt() * sampling.max_clusters as f64).ceil() as usize)
+                    .min(uniform_hits.len());
+                let mid_center = uniform_hits.len() / 2;
+                let mid_start = mid_center.saturating_sub(mid_count / 2);
+                let mid_end = (mid_start + mid_count).min(uniform_hits.len());
+                indices.extend(mid_start..mid_end);
+                indices.sort_unstable();
+                indices.dedup();
+                indices
+            } else {
+                adaptive_uniform_rescue_indices(
+                    uniform_hits.len(),
+                    sampling.max_clusters,
+                    sampling.complexity_score,
+                )
+            };
+            let quantile_poses: Vec<RefinedPpiPose> = rescue_indices
+                .into_iter()
+                .map(|idx| {
+                    let h = uniform_hits[idx];
+                    let mut pose = refine_and_score_with_lig_anm(
+                        rec,
+                        &bins,
+                        lig,
+                        &pre,
+                        h.q,
+                        h.translation,
+                        h.fft_score,
+                        1,
+                        0,
+                        cfg.compute_sasa,
+                        cfg.lig_anm_modes,
+                        cfg.lig_anm_rmsd,
+                    );
+                    pose.is_uniform_fallback = true;
+                    pose.provenance_id = h.provenance_id;
+                    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+                        eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=quantile", pose.provenance_id, pose.fft_score, pose.rank_score);
+                    }
+                    pose
+                })
+                .collect();
+            poses.extend(quantile_poses);
+        }
+    }
 
-    if !local_rec_modes.is_empty() && !preserve_pb_pose {
+    if !local_rec_modes.is_empty() {
+        // Let the second Router decide how many basins receive local receptor-mode fitting.
+        // Soft/unbound and multi-basin profiles need wider conformational coverage; compact
+        // pockets can spend the same budget on fewer, more focused fits.
+        let local_rec_fit_n = match sampling.profile {
+            Some(PocketSamplingProfile::SoftUnbound)
+            | Some(PocketSamplingProfile::MultiModal)
+            | Some(PocketSamplingProfile::SymmetricRepeated)
+            | Some(PocketSamplingProfile::ElongatedCleft)
+            | Some(PocketSamplingProfile::LargeLigandTightPocket) => {
+                sampling.refine_top_n.min(30)
+            }
+            _ => sampling.refine_top_n.min(12),
+        };
         let rec_fit: Vec<RefinedPpiPose> = clusters
             .iter()
-            .take(20)
+            .take(local_rec_fit_n)
             .collect::<Vec<_>>()
             .par_iter()
             .map(|c| {
@@ -1275,11 +1700,7 @@ fn dock_protein_protein_single(
     };
     poses.sort_by(|a, b| coarse_bal(a).total_cmp(&coarse_bal(b)));
 
-    let top_n = if preserve_pb_pose {
-        0
-    } else {
-        poses.len().min(sampling.refine_top_n)
-    };
+    let top_n = poses.len().min(sampling.refine_top_n);
     let gbsa = ab.enable_gbsa.then(|| GbsaContext::new(rec, lig));
     let mut relaxed: Vec<RefinedPpiPose> = poses
         .into_par_iter()
@@ -1292,11 +1713,7 @@ fn dock_protein_protein_single(
         })
         .collect();
     relaxed.sort_by(|a, b| coarse_bal(a).total_cmp(&coarse_bal(b)));
-    let semi_n = if preserve_pb_pose {
-        0
-    } else {
-        relaxed.len().min(sampling.semi_flex_top_n)
-    };
+    let semi_n = relaxed.len().min(sampling.semi_flex_top_n);
     if ab.enable_sidechain_relax && semi_n > 0 {
         let anm_disps = generate_anm_atom_displacements(lig, 2, 1.5);
         relaxed[..semi_n].par_iter_mut().for_each(|p| {
@@ -1471,6 +1888,18 @@ fn dock_protein_protein_single(
             .collect()
     };
 
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for (i, (score, p)) in evaluated.iter().enumerate() {
+            eprintln!(
+                "STAGE evaluated rank={} id={} score={:.3} rank_score={:.3} uniform={}",
+                i + 1,
+                p.provenance_id,
+                score,
+                p.rank_score,
+                p.is_uniform_fallback
+            );
+        }
+    }
     if !ab.enable_funnel_cluster {
         let mut out = evaluated;
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1504,9 +1933,75 @@ fn dock_protein_protein_single(
         .collect();
 
     final_poses.sort_by(|a, b| a.0.total_cmp(&b.0));
-    final_poses
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for (i, (score, p)) in final_poses.iter().enumerate() {
+            eprintln!("STAGE final rank={} id={} score={:.3} uniform={}", i + 1, p.provenance_id, score, p.is_uniform_fallback);
+        }
+    }
+    let mut out: Vec<RefinedPpiPose> = final_poses
         .into_iter()
         .take(cfg.max_clusters)
         .map(|(_, p)| p)
-        .collect()
+        .collect();
+    let mut rescue_pool: Vec<RefinedPpiPose> = evaluated
+        .iter()
+        .filter(|(_, p)| p.is_uniform_fallback)
+        .map(|(_, p)| p.clone())
+        .collect();
+    rescue_pool.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
+    let rescue_quota = rescue_pool.len().min(cfg.max_clusters);
+    // Reserve a score-ranked slice directly from the complete rescue pool before filling
+    // the remaining seats by spatial diversity. Selecting diversity first can discard a
+    // native-like basin before the score-ranked safeguard gets a chance to see it.
+    let score_quota = rescue_quota.min((cfg.max_clusters / 3).max(1));
+    let mut retained_rescue = rescue_pool.iter().take(score_quota).cloned().collect::<Vec<_>>();
+    let mut diverse_rescue = rescue_pool
+        .into_iter()
+        .skip(score_quota)
+        .collect::<Vec<_>>();
+    while retained_rescue.len() < rescue_quota && !diverse_rescue.is_empty() {
+        let best_idx = diverse_rescue
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let da = retained_rescue
+                    .iter()
+                    .map(|kept| ligand_ca_rmsd(lig, &kept.coords, &a.coords))
+                    .fold(f64::INFINITY, f64::min);
+                let db = retained_rescue
+                    .iter()
+                    .map(|kept| ligand_ca_rmsd(lig, &kept.coords, &b.coords))
+                    .fold(f64::INFINITY, f64::min);
+                da.total_cmp(&db)
+                    .then_with(|| b.rank_score.total_cmp(&a.rank_score))
+            })
+            .map(|(i, _)| i)
+            .unwrap();
+        retained_rescue.push(diverse_rescue.swap_remove(best_idx));
+    }
+    let rescue_poses = retained_rescue;
+    let mut normal: Vec<RefinedPpiPose> = out
+        .into_iter()
+        .filter(|p| !p.is_uniform_fallback)
+        .take(cfg.max_clusters.saturating_sub(rescue_quota))
+        .collect();
+    normal.extend(rescue_poses);
+    out = normal;
+    if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
+        eprintln!(
+            "RESCUE quota={} output={} output_rescue={}",
+            rescue_quota,
+            out.len(),
+            out.iter().filter(|p| p.is_uniform_fallback).count()
+        );
+    }
+    if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
+        eprintln!("RESCUE output={} output_rescue={}", out.len(), out.iter().filter(|p| p.is_uniform_fallback).count());
+    }
+    if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        for (i, p) in out.iter().enumerate() {
+            eprintln!("STAGE returned rank={} id={} rank_score={:.3} uniform={}", i + 1, p.provenance_id, p.rank_score, p.is_uniform_fallback);
+        }
+    }
+    out
 }

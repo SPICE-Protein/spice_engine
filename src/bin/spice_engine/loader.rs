@@ -9,7 +9,6 @@ use spice_engine::env::EnvParams;
 use spice_engine::metrics::{Metric, MetricsData};
 use spice_engine::structure::{AtomInput, StructureInput, build_from_input};
 
-
 pub(super) fn mmcif_to_input(mm: &bio_files::MmCif) -> Result<StructureInput, String> {
     let mut input = StructureInput::default();
     for r in &mm.residues {
@@ -89,7 +88,10 @@ pub(super) fn build_engine_from_input(
     build_from_input(&ComputationDevice::Cpu, param_set, input, &opts)
 }
 
-pub(super) fn build_engine_from_open(param_set: &FfParamSet, args: &OpenArgs) -> Result<SpiceEngine, String> {
+pub(super) fn build_engine_from_open(
+    param_set: &FfParamSet,
+    args: &OpenArgs,
+) -> Result<SpiceEngine, String> {
     let input = load_mmcif_to_input(Path::new(&args.path))?;
     build_engine_from_input(param_set, &input, args)
 }
@@ -125,7 +127,11 @@ pub(super) fn extract_metric_scalar(m: Metric, d: &MetricsData) -> Option<f64> {
         Metric::RmsfCa => d.rmsf_ca,
         Metric::TotalSasa => d.total_sasa,
         Metric::HydrogenBondCount => d.hydrogen_bond_count.map(|v| v as f64),
-        Metric::Pockets => d.pockets.as_ref().and_then(|v| v.first()).map(|p| f64::from(p.volume)),
+        Metric::Pockets => d
+            .pockets
+            .as_ref()
+            .and_then(|v| v.first())
+            .map(|p| f64::from(p.volume)),
         Metric::StepCount => d.step_count.map(|v| v as f64),
         Metric::TimePs => d.time_ps,
         Metric::LastClampedCount => d.last_clamped_count.map(|v| v as f64),
@@ -215,4 +221,3 @@ pub(super) fn make_snapshot(
         plot_window: session.plot_window,
     }
 }
-

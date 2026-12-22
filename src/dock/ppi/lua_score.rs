@@ -191,6 +191,8 @@ pub fn write_ppi_fft_hit_dump(path: &Path, hits: &[(FftHit, &'static str)]) -> s
             "q": hit.q,
             "translation": hit.translation,
             "fft_score": hit.fft_score,
+            "provenance_id": hit.provenance_id,
+            "uniform_fallback": hit.is_uniform_fallback,
         });
         writeln!(file, "{}", serde_json::to_string(&record).unwrap())?;
     }
@@ -230,6 +232,7 @@ pub fn write_ppi_feature_dump(
         let record = serde_json::json!({
             "record_type": "pose",
             "rank": rank + 1,
+            "provenance_id": pose.provenance_id,
             "features": {
                 "vina_inter": feat.vina_inter,
                 "elec_kcal": feat.elec_kcal,
@@ -252,6 +255,7 @@ pub fn write_ppi_feature_dump(
                 "ab_asym": feat.ab_asym,
                 "fft_score": feat.fft_score,
                 "interface_reorg_proxy": pose.interface_reorg_proxy,
+                "uniform_fallback": pose.is_uniform_fallback,
                 "rec_interface_residues": feat.rec_interface_residues,
                 "lig_interface_residues": feat.lig_interface_residues,
                 "rec_interface_coverage": feat.rec_interface_coverage,

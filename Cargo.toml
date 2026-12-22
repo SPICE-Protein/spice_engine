@@ -1,6 +1,6 @@
 [package]
 name = "spice_engine"
-version = "1.4.1"
+version = "1.4.2"
 edition = "2024"
 description = "All-atom molecular dynamics engine with Python, Rust, and WebAssembly frontends"
 license = "Apache-2.0"

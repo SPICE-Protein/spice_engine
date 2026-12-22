@@ -730,15 +730,46 @@ fn main() {
 
         // Native coordinates are used only after the blind search. Measure the pool
         // before clustering/refinement, not just the final ranked output.
+        if let (Some(trace_id), Some(path)) = (
+            std::env::var("SPICE_PPI_TRACE_ID")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok()),
+            cfg.dump_features.as_ref(),
+        ) {
+            if path.is_file() {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines() {
+                    let value: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+                    if value.get("record_type").and_then(|v| v.as_str()) != Some("pose")
+                        || value.get("provenance_id").and_then(|v| v.as_u64()) != Some(trace_id)
+                    {
+                        continue;
+                    }
+                    let coords: Vec<Vec3> = value["coords"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| [c[0].as_f64().unwrap(), c[1].as_f64().unwrap(), c[2].as_f64().unwrap()])
+                        .collect();
+                    let metric = eval_ctx.eval(&coords);
+                    eprintln!("STAGE dump_eval id={} dockq={:.3} lrmsd={:.2} rank={}", trace_id, metric.dockq, metric.lrmsd, value["rank"]);
+                }
+            }
+        }
         if let Some(path) = &cfg.dump_features {
             let path = path.with_extension("jsonl.fft.jsonl");
             if path.is_file() {
                 use std::io::BufRead;
+                fn default_provenance_id() -> usize {
+                    usize::MAX
+                }
                 #[derive(serde::Deserialize)]
                 struct Hit {
                     source: String,
                     q: [f64; 4],
                     translation: Vec3,
+                    #[serde(default = "default_provenance_id")]
+                    provenance_id: usize,
                 }
                 #[derive(Default)]
                 struct Pool {
@@ -748,6 +779,7 @@ fn main() {
                     best: Option<(f64, [f64; 4], Vec3)>,
                     // Pare away translation error only: no rotation or refit.
                     centered: Option<(f64, f64, f64)>, // centered LRMSD, centroid error, actual LRMSD
+                    best_dockq: Option<(f64, usize, f64, usize)>, // DockQ, source rank, LRMSD, provenance
                 }
                 let mut centers = Vec::new();
                 let mut probe: Option<(f64, [f64; 4], Vec3)> = None;
@@ -757,6 +789,7 @@ fn main() {
                     .map(|&(ui, _)| lig_u.atoms[ui].pos)
                     .collect();
                 let mut pools = std::collections::BTreeMap::new();
+                let all_points: Vec<_> = lig_u.atoms.iter().map(|a| a.pos).collect();
                 for line in std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines() {
                     let hit: Hit = serde_json::from_str(&line.unwrap()).unwrap();
                     let coords = transform_coords(&points, lig_u.centroid, hit.q, hit.translation);
@@ -797,6 +830,16 @@ fn main() {
                         .is_none_or(|b| centered < b.0 || (centered == b.0 && lrmsd < b.2))
                     {
                         pool.centered = Some((centered, shift2.sqrt(), lrmsd));
+                    }
+                    let dockq = eval_ctx.eval(&transform_coords(
+                        &all_points,
+                        lig_u.centroid,
+                        hit.q,
+                        hit.translation,
+                    ))
+                        .dockq;
+                    if pool.best_dockq.is_none_or(|b| dockq > b.0) {
+                        pool.best_dockq = Some((dockq, pool.n, lrmsd, hit.provenance_id));
                     }
                 }
                 // Post hoc only: replay the most native-like retained orientation.
@@ -875,7 +918,6 @@ fn main() {
                         }
                     }
                 }
-                let all_points: Vec<_> = lig_u.atoms.iter().map(|a| a.pos).collect();
                 for (source, pool) in pools {
                     let (best, q, t) = pool.best.unwrap();
                     let raw = eval_ctx.eval(&transform_coords(&all_points, lig_u.centroid, q, t));
@@ -921,8 +963,10 @@ fn main() {
                         );
                     }
                     let (centered, shift, actual) = pool.centered.unwrap();
+                    let (pool_best_dq, pool_best_rank, pool_best_lr, pool_best_id) =
+                        pool.best_dockq.unwrap_or((0.0, 0, 999.0, usize::MAX));
                     println!(
-                        "POOL {pdb} {source} n={} lrmsd_le_10={} best_lrmsd={best:.2} at_best_dockq={:.3} is_center={} best_centered={centered:.2} at_centered_shift={shift:.2} at_centered_lrmsd={actual:.2}",
+                        "POOL {pdb} {source} n={} lrmsd_le_10={} best_lrmsd={best:.2} at_best_dockq={:.3} best_pool_dockq={pool_best_dq:.3} best_pool_rank={pool_best_rank} best_pool_id={pool_best_id} best_pool_lrmsd={pool_best_lr:.2} is_center={} best_centered={centered:.2} at_centered_shift={shift:.2} at_centered_lrmsd={actual:.2}",
                         pool.n,
                         pool.near,
                         raw.dockq,
@@ -932,7 +976,28 @@ fn main() {
             }
         }
 
+        if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
+            for (idx, pose) in poses.iter().enumerate() {
+                if pose.is_uniform_fallback {
+                    eprintln!(
+                        "FINAL RESCUE rank={} rank_score={:.3} fft={:.3} vina={:.3} sasa={:.1} contacts={} polar={}",
+                        idx + 1,
+                        pose.rank_score,
+                        pose.fft_score,
+                        pose.vina_inter,
+                        pose.buried_sasa,
+                        pose.interface_contacts,
+                        pose.polar_contacts
+                    );
+                }
+            }
+        }
         let metrics: Vec<DockQMetrics> = poses.iter().map(|p| eval_ctx.eval(&p.coords)).collect();
+        if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+            for (i, (pose, metric)) in poses.iter().zip(&metrics).enumerate() {
+                eprintln!("STAGE returned_eval rank={} id={} dockq={:.3} lrmsd={:.2} rank_score={:.3} uniform={}", i + 1, pose.provenance_id, metric.dockq, metric.lrmsd, pose.rank_score, pose.is_uniform_fallback);
+            }
+        }
         let dq1 = metrics.first().map_or(0.0, |m| m.dockq);
         let dq5 = metrics
             .iter()

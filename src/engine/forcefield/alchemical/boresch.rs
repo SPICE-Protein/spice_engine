@@ -356,8 +356,14 @@ impl BoreschRestraint {
             // dV/d(cos_t) = -k_th * dt / sin_t
             let dv_dcos = -k_th * dt / sin_t;
             // cos_t = (u·v)/(nu*nv) => d(cos_t)/du = (v/(nu*nv) - cos_t * u / nu^2)
-            let grad_a = v.scale(1.0 / (nu * nv)).sub(u.scale(cos_t / nu2)).scale(dv_dcos);
-            let grad_c = u.scale(1.0 / (nu * nv)).sub(v.scale(cos_t / nv2)).scale(dv_dcos);
+            let grad_a = v
+                .scale(1.0 / (nu * nv))
+                .sub(u.scale(cos_t / nu2))
+                .scale(dv_dcos);
+            let grad_c = u
+                .scale(1.0 / (nu * nv))
+                .sub(v.scale(cos_t / nv2))
+                .scale(dv_dcos);
             *fa = fa.sub(grad_a);
             *fc = fc.sub(grad_c);
             *fb = fb.add(grad_a).add(grad_c);
@@ -366,10 +372,24 @@ impl BoreschRestraint {
 
         // 2. Angles θ_A = ∠(r2, r1, l1) and θ_B = ∠(r1, l1, l2)
         energy += accum_angle(
-            pr2, pr1, pl1, self.theta_a0, self.k_theta_a, &mut f_r2, &mut f_r1, &mut f_l1,
+            pr2,
+            pr1,
+            pl1,
+            self.theta_a0,
+            self.k_theta_a,
+            &mut f_r2,
+            &mut f_r1,
+            &mut f_l1,
         );
         energy += accum_angle(
-            pr1, pl1, pl2, self.theta_b0, self.k_theta_b, &mut f_r1, &mut f_l1, &mut f_l2,
+            pr1,
+            pl1,
+            pl2,
+            self.theta_b0,
+            self.k_theta_b,
+            &mut f_r1,
+            &mut f_l1,
+            &mut f_l2,
         );
 
         // Helper: harmonic dihedral potential V = 0.5 * k * wrap(phi - phi0)^2
@@ -422,15 +442,39 @@ impl BoreschRestraint {
 
         // 3. Dihedrals φ_A, φ_B, φ_C
         energy += accum_dihedral(
-            pr3, pr2, pr1, pl1, self.phi_a0, self.k_phi_a, &mut f_r3, &mut f_r2, &mut f_r1,
+            pr3,
+            pr2,
+            pr1,
+            pl1,
+            self.phi_a0,
+            self.k_phi_a,
+            &mut f_r3,
+            &mut f_r2,
+            &mut f_r1,
             &mut f_l1,
         );
         energy += accum_dihedral(
-            pr2, pr1, pl1, pl2, self.phi_b0, self.k_phi_b, &mut f_r2, &mut f_r1, &mut f_l1,
+            pr2,
+            pr1,
+            pl1,
+            pl2,
+            self.phi_b0,
+            self.k_phi_b,
+            &mut f_r2,
+            &mut f_r1,
+            &mut f_l1,
             &mut f_l2,
         );
         energy += accum_dihedral(
-            pr1, pl1, pl2, pl3, self.phi_c0, self.k_phi_c, &mut f_r1, &mut f_l1, &mut f_l2,
+            pr1,
+            pl1,
+            pl2,
+            pl3,
+            self.phi_c0,
+            self.k_phi_c,
+            &mut f_r1,
+            &mut f_l1,
+            &mut f_l2,
             &mut f_l3,
         );
 
@@ -458,12 +502,8 @@ impl BoreschRestraint {
         let kbt = KB_KCAL_MOL_K * temp_k;
         let sin_a = self.theta_a0.sin();
         let sin_b = self.theta_b0.sin();
-        let k_prod = self.k_r
-            * self.k_theta_a
-            * self.k_theta_b
-            * self.k_phi_a
-            * self.k_phi_b
-            * self.k_phi_c;
+        let k_prod =
+            self.k_r * self.k_theta_a * self.k_theta_b * self.k_phi_a * self.k_phi_b * self.k_phi_c;
         if self.r0 <= 0.0 || sin_a <= 0.0 || sin_b <= 0.0 || k_prod <= 0.0 {
             return Err(AlchemicalError::InvalidFreeEnergy(self.r0));
         }

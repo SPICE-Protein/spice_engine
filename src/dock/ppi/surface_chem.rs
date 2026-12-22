@@ -661,13 +661,18 @@ pub fn route_ppi_regime_with_config(
         })
         .fold(0.0f64, f64::max);
 
+    // HydrophobicPatch is intended for broad, flat interfaces. A moderate product of
+    // two hydrophobic patch scores is common on ordinary protein surfaces, so require
+    // enough overlapping surface patches as a second piece of evidence. This prevents
+    // compact unbound cases such as BM5.5 1AK4 from bypassing PocketBalanced.
+    let broad_hydrophobic_interface = rec_profile.patches.len() + lig_profile.patches.len() >= 300;
     let regime = if elec_complementarity >= 55.0 || max_fp >= 3.8 {
         PpiRegime::ElectrostaticFavored
     } else if pocket_dominance >= cfg.pocket_dominance_thresh {
         PpiRegime::PocketBalanced
     } else if elec_complementarity >= cfg.elec_comp_thresh {
         PpiRegime::ElectrostaticFavored
-    } else if hydro_synergy >= cfg.hydro_synergy_thresh {
+    } else if hydro_synergy >= cfg.hydro_synergy_thresh && broad_hydrophobic_interface {
         PpiRegime::HydrophobicPatch
     } else {
         PpiRegime::PocketBalanced
@@ -1106,6 +1111,8 @@ pub fn generate_patch_dock_seeds(
                 q: best_q,
                 translation: best_t,
                 fft_score: best_sc + 0.25 * (-mj),
+                is_uniform_fallback: false,
+                provenance_id: usize::MAX,
             }
         })
         .collect();

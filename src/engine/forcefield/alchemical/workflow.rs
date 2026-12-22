@@ -4,9 +4,9 @@
 //! - Thermodynamic cycle combination (`combine_abfe_cycle`)
 
 use super::{
-    AlchemicalError, BoreschRestraint, LambdaWindow, MbarEstimate, TiEstimate,
-    free_energy_bar, free_energy_fep_backward, free_energy_fep_forward,
-    free_energy_mbar_kcal, free_energy_ti_with_sem, statistical_inefficiency,
+    AlchemicalError, BoreschRestraint, LambdaWindow, MbarEstimate, TiEstimate, free_energy_bar,
+    free_energy_fep_backward, free_energy_fep_forward, free_energy_mbar_kcal,
+    free_energy_ti_with_sem, statistical_inefficiency,
 };
 use crate::engine::md_core::{ComputationDevice, MdState, barostat::SimBox};
 use lin_alg::f32::Vec3;

@@ -283,8 +283,7 @@ impl MdState {
                         for &site_0 in &sites {
                             for &site_1 in &sites {
                                 let calc_lj = site_0 == WaterSite::O && site_1 == WaterSite::O;
-                                let calc_coulomb =
-                                    site_0 != WaterSite::O && site_1 != WaterSite::O;
+                                let calc_coulomb = site_0 != WaterSite::O && site_1 != WaterSite::O;
 
                                 if !(calc_lj || calc_coulomb) {
                                     continue;
@@ -569,21 +568,17 @@ impl MdState {
         // full 8-lane batch: same predicate selects the same pairs in the same
         // order, so re-collecting and re-sorting the whole eligible set just to
         // keep its last <=7 entries was pure rebuild-time waste.
-        simd_tail.extend(
-            candidates[full_len..]
-                .iter()
-                .map(|p| CompactNonBondedPair {
-                    tgt: BodyRef::NonWater(p.tgt as usize),
-                    src: BodyRef::NonWater(p.src as usize),
-                    scale_14: false,
-                    lj_indices: LjTableIndices::StdStd((p.tgt as usize, p.src as usize)),
-                    calc_lj: true,
-                    calc_coulomb: true,
-                    symmetric: true,
-                    alch_interaction: false,
-                    water_full: false,
-                }),
-        );
+        simd_tail.extend(candidates[full_len..].iter().map(|p| CompactNonBondedPair {
+            tgt: BodyRef::NonWater(p.tgt as usize),
+            src: BodyRef::NonWater(p.src as usize),
+            scale_14: false,
+            lj_indices: LjTableIndices::StdStd((p.tgt as usize, p.src as usize)),
+            calc_lj: true,
+            calc_coulomb: true,
+            symmetric: true,
+            alch_interaction: false,
+            water_full: false,
+        }));
         self.scalar_pairs.extend(simd_tail);
         self.simd_pair_count = self.simd_pairs.len();
         self.scalar_pair_count = self.scalar_pairs.len();

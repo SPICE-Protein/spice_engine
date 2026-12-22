@@ -31,6 +31,9 @@ pub struct FftHit {
     /// World-space position of the ligand centroid (Å).
     pub translation: Vec3,
     pub fft_score: f64,
+    /// Whether this hit came from the uniform SO(3) fallback pool.
+    pub is_uniform_fallback: bool,
+    pub provenance_id: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +51,11 @@ pub struct FftGridConfig {
     pub elec_weight: f32,
     /// Extra surface weight on hydrophobic contacts (lightweight ACE-like desolvation bonus).
     pub hydrophobic_bonus: f32,
+    /// Number of uniformly spaced SO(3) orientations added to the coarse-to-fine pool.
+    /// Zero preserves score-gated orientation selection.
+    pub uniform_rotation_fallback: usize,
+    /// Raw translation ranks retained for a subset of uniform fallback orientations.
+    pub uniform_translation_fallback_ranks: Vec<usize>,
     /// Weight on the PIPER-style MJ96 2-eigenmode pairwise statistical potential channels.
     /// Set to `0.0` to run rPSC+electrostatics only.
     pub pairwise_weight: f32,
@@ -71,6 +79,8 @@ impl Default for FftGridConfig {
             surface_layer: 1.8,
             elec_weight: 0.5,
             hydrophobic_bonus: 0.35,
+            uniform_rotation_fallback: 0,
+            uniform_translation_fallback_ranks: Vec::new(),
             pairwise_weight: 1.5,
             top_per_rotation: 1,
             secondary_peaks: 1,
@@ -865,7 +875,8 @@ fn eval_rotations_raw(
                         }
                     }
                     picked
-                };
+                }
+                ;
                 best.into_iter()
                     .map(|(s, k)| {
                         let tx = k / (n * n);
@@ -881,6 +892,8 @@ fn eval_rotations_raw(
                             q,
                             translation,
                             fft_score: (s as f64) * inv_n3,
+                            is_uniform_fallback: false,
+                            provenance_id: usize::MAX,
                         }
                     })
                     .collect::<Vec<_>>()
@@ -972,6 +985,7 @@ pub fn fft_search_with_zoom_split(
     // scan a fast 2.0 Å / 64³ coarse grid (~3600 uniform rotations) to select the top 200
     // distinct orientations, then refine those + local neighbors on the full 1.2 Å / 128³ grid.
     let fine_rots: Vec<Quat>;
+    let mut uniform_fallback_rots: Vec<Quat> = Vec::new();
     let active_rots: &[Quat] = if rotations.len() >= 8_000 && zoom_top_k > 0 {
         let mut coarse_cfg = cfg.clone();
         coarse_cfg.spacing = cfg.spacing.max(2.0);
@@ -1050,6 +1064,17 @@ pub fn fft_search_with_zoom_split(
                 top_rots.push(q);
             }
         }
+        if cfg.uniform_rotation_fallback > 0 {
+            let want = cfg.uniform_rotation_fallback.min(rotations.len());
+            for i in 0..want {
+                let q = rotations[(i * rotations.len() + want / 2) / want];
+                let key = q.map(|x| (x * 1e4) as i64);
+                if seen_q.insert(key) {
+                    top_rots.push(q);
+                    uniform_fallback_rots.push(q);
+                }
+            }
+        }
         fine_rots = top_rots;
         &fine_rots
     } else {
@@ -1112,6 +1137,71 @@ pub fn fft_search_with_zoom_split(
             }
             hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
         }
+        // Uniform fallback orientations are deliberately admitted to local zoom even when
+        // their coarse score was weak; otherwise the fallback only changes fine-grid ranking
+        // and never gets the angular correction needed to recover the native basin.
+        if !uniform_fallback_rots.is_empty() {
+            let mut fallback_neighbors = Vec::with_capacity(uniform_fallback_rots.len() * 26);
+            for q in &uniform_fallback_rots {
+                fallback_neighbors.extend(local_so3_neighbors(*q, delta_rad));
+            }
+            let fallback_hits = eval_rotations_per_rot(
+                rec.centroid,
+                &spec,
+                lig,
+                &fallback_neighbors,
+                cfg,
+                &lig_inv_cnt,
+            );
+            for chunk in fallback_hits.chunks(26) {
+                if let Some(best) = chunk.iter().max_by(|a, b| a.fft_score.total_cmp(&b.fft_score)) {
+                    let mut fallback_hit = best.clone();
+                    fallback_hit.is_uniform_fallback = true;
+                    hits.push(fallback_hit);
+                }
+            }
+            if !cfg.uniform_translation_fallback_ranks.is_empty() {
+                let mut raw_cfg = cfg.clone();
+                raw_cfg.translation_diversity = false;
+                let subset: Vec<Quat> = uniform_fallback_rots.iter().step_by(4).copied().collect();
+                let max_rank = cfg
+                    .uniform_translation_fallback_ranks
+                    .iter()
+                    .copied()
+                    .max()
+                    .unwrap_or(0);
+                let raw_hits = eval_rotations_raw(
+                    rec.centroid,
+                    &spec,
+                    lig,
+                    &subset,
+                    &raw_cfg,
+                    &lig_inv_cnt,
+                    max_rank,
+                    None,
+                );
+                let wanted: HashSet<usize> = cfg
+                    .uniform_translation_fallback_ranks
+                    .iter()
+                    .copied()
+                    .collect();
+                let mut groups: HashMap<[i64; 4], Vec<FftHit>> = HashMap::new();
+                for hit in raw_hits {
+                    groups.entry(qkey(hit.q)).or_default().push(hit);
+                }
+                for mut group in groups.into_values() {
+                    group.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
+                    for (rank, hit) in group.into_iter().enumerate() {
+                        if wanted.contains(&(rank + 1)) {
+                            let mut fallback_hit = hit;
+                            fallback_hit.is_uniform_fallback = true;
+                            hits.push(fallback_hit);
+                        }
+                    }
+                }
+            }
+            hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
+        }
         if cfg.secondary_peaks > 0 && !seed_rots.is_empty() {
             let k_per = cfg.secondary_peaks.saturating_add(1);
             let multi = eval_rotations_raw(
@@ -1124,10 +1214,19 @@ pub fn fft_search_with_zoom_split(
                 k_per,
                 None,
             );
-            // Peak suppression can return fewer than k_per hits. Group by seed rather
-            // than chunk length so the primary of the next rotation never leaks in.
-            let mut seen = HashSet::new();
-            secondary_hits.extend(multi.into_iter().filter(|h| !seen.insert(qkey(h.q))));
+            // Peak suppression can return fewer than k_per hits. Group by seed rotation
+            // rather than chunk length so the primary of the next rotation never leaks in.
+            // Keep only the non-primary translation peaks from each rotation: the old
+            // quaternion-only deduplication retained the primary and discarded the actual
+            // secondary peaks because all peaks from one rotation share the same q.
+            let mut by_seed: HashMap<[i64; 4], Vec<FftHit>> = HashMap::new();
+            for hit in multi {
+                by_seed.entry(qkey(hit.q)).or_default().push(hit);
+            }
+            for mut group in by_seed.into_values() {
+                group.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
+                secondary_hits.extend(group.into_iter().skip(1));
+            }
             secondary_hits.sort_by(|a, b| b.fft_score.total_cmp(&a.fft_score));
             secondary_hits.truncate(30);
         }

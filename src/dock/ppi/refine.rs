@@ -55,6 +55,8 @@ pub struct RefinedPpiPose {
     pub rank_score: f64,
     /// Local interface reorganization proxy from soft-to-hard refinement.
     pub interface_reorg_proxy: f64,
+    pub is_uniform_fallback: bool,
+    pub provenance_id: usize,
 }
 
 /// Spatial hash of receptor heavy atoms for O(N_interface) pairwise energy & gradient evaluation.
@@ -266,7 +268,9 @@ pub fn refine_joint_6dof_modes(
         }
         let rot = quat_to_mat(q);
         for (k, mode) in rec_modes.iter().enumerate() {
-            g[6 + k] = rec_forces.iter().zip(mode).map(|(f, v)| dot(*f, *v)).sum();
+            // Add the interaction gradient to the harmonic restraint gradient. Using `=`
+            // here silently discarded the restraint immediately after it was accumulated.
+            g[6 + k] += rec_forces.iter().zip(mode).map(|(f, v)| dot(*f, *v)).sum::<f64>();
         }
         for (k, mode) in lig_modes.iter().enumerate() {
             // The mode is defined in the ligand's local frame; transform its vector to world space.
@@ -820,6 +824,8 @@ pub fn refine_and_score(
         gbsa_pol: 0.0,
         rank_score: vina_inter,
         interface_reorg_proxy: 0.0,
+        is_uniform_fallback: false,
+        provenance_id: usize::MAX,
     }
 }
 
@@ -1245,6 +1251,8 @@ pub fn refine_and_score_surface_chem(
         gbsa_pol: 0.0,
         rank_score: vina_inter,
         interface_reorg_proxy: 0.0,
+        is_uniform_fallback: false,
+        provenance_id: usize::MAX,
     }
 }
 

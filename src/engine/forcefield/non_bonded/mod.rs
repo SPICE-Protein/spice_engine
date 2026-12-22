@@ -54,7 +54,7 @@ mod pme;
 mod types;
 mod water_simd;
 use dispatch::*;
-pub(crate) use kernels::{combine_lj_params, f_nonbonded_cpu};
 pub(super) use kernels::*;
+pub(crate) use kernels::{combine_lj_params, f_nonbonded_cpu};
 pub(crate) use types::*;
 pub(crate) use water_simd::*;

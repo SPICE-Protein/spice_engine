@@ -181,7 +181,10 @@ pub fn free_energy_fep_forward(
     }
 
     let n = neg_beta_du.len() as f64;
-    let max_x = neg_beta_du.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let max_x = neg_beta_du
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
     let weights: Vec<f64> = neg_beta_du.iter().map(|&x| (x - max_x).exp()).collect();
     let w_mean = weights.iter().sum::<f64>() / n;
     let dg = -(max_x + w_mean.ln()) / beta;
@@ -302,7 +305,11 @@ pub fn free_energy_bar(
             converged = true;
             break;
         }
-        let next = if dh > 1e-15 { df - h / dh } else { 0.5 * (lo + hi) };
+        let next = if dh > 1e-15 {
+            df - h / dh
+        } else {
+            0.5 * (lo + hi)
+        };
         df = if next > lo && next < hi {
             next
         } else {
@@ -497,7 +504,13 @@ pub fn free_energy_mbar(
 
     let log_n: Vec<f64> = n_k
         .iter()
-        .map(|&n| if n > 0 { (n as f64).ln() } else { f64::NEG_INFINITY })
+        .map(|&n| {
+            if n > 0 {
+                (n as f64).ln()
+            } else {
+                f64::NEG_INFINITY
+            }
+        })
         .collect();
 
     // Initialize f_k with chain of adjacent Zwanzig averages so Newton converges rapidly.
@@ -704,9 +717,8 @@ pub fn free_energy_mbar(
 
     let free_energies: Vec<f64> = f.iter().map(|&fk| fk / beta).collect();
     let delta_f = free_energies[k_states - 1] - free_energies[0];
-    let var_0_last =
-        covariance_kcal2[0][0] + covariance_kcal2[k_states - 1][k_states - 1]
-            - 2.0 * covariance_kcal2[0][k_states - 1];
+    let var_0_last = covariance_kcal2[0][0] + covariance_kcal2[k_states - 1][k_states - 1]
+        - 2.0 * covariance_kcal2[0][k_states - 1];
     let delta_f_err = var_0_last.max(0.0).sqrt();
 
     Ok(MbarEstimate {

@@ -880,7 +880,10 @@ impl MdState {
         let include_water = self.traj_include_water.unwrap_or(true);
 
         if let Err(e) = fs::create_dir_all(out_dir) {
-            eprintln!("Error creating output directory '{}': {e:?}", out_dir.display());
+            eprintln!(
+                "Error creating output directory '{}': {e:?}",
+                out_dir.display()
+            );
             return;
         }
 
