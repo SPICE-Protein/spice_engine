@@ -12,10 +12,14 @@
 //! submodules and register in the same command family.
 
 pub mod context;
+pub mod dock;
 pub mod md;
 pub mod report;
 
 pub use context::{HostState, MachineInfo, RunSettings, SystemParams};
+pub use dock::DockProfilerArgs;
+#[cfg(feature = "dock")]
+pub use dock::run_dock_profiler;
 pub use md::{
     MdProfilerArgs, MdProfilerReport, PhaseSample, StepClassSummary, run_md_profiler,
     run_md_profiler_engine,

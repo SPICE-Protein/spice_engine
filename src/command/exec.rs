@@ -758,6 +758,18 @@ fn execute_profiler(
     args: &crate::command::ProfilerArgs,
 ) -> Result<CommandReport, String> {
     match args.target.as_str() {
+        #[cfg(feature = "dock")]
+        "dock" => {
+            let runs = crate::profiler::run_dock_profiler(&args.dock)?;
+            let mut logs = vec!["=== dock profiler ===".into()];
+            for (i, (lines, _)) in runs.iter().enumerate() {
+                logs.push(format!("iteration={}", i + 1));
+                logs.extend(lines.iter().cloned());
+            }
+            Ok(session.report_with_logs(engine, logs))
+        }
+        #[cfg(not(feature = "dock"))]
+        "dock" => Err("docking profiler requires the `dock` feature".into()),
         "md" | "benchmark" => {
             let old_ww = std::env::var_os("SPICE_WATER_WW_SPARSE");
             // The command executor is single-threaded with respect to process

@@ -411,6 +411,22 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
             if !target_set {
                 return Err(format!("profiler expects a target name before options; {usage}"));
             }
+            if out.target == "dock" {
+                match k.to_ascii_lowercase().as_str() {
+                    "receptor" | "rec" => out.dock.receptor = v.to_string(),
+                    "ligand" | "lig" => out.dock.ligand = v.to_string(),
+                    "exhaustiveness" | "exh" => out.dock.exhaustiveness = v.parse().map_err(|_| format!("bad exhaustiveness '{v}'"))?,
+                    "poses" | "num_poses" => out.dock.poses = v.parse().map_err(|_| format!("bad poses '{v}'"))?,
+                    "scoring" | "score" => out.dock.scoring = v.to_ascii_lowercase(),
+                    "seed" => out.dock.seed = v.parse().map_err(|_| format!("bad seed '{v}'"))?,
+                    "no_refine" => out.dock.no_refine = parse_bool(v)?,
+                    "repeats" | "repeat" => out.dock.repeats = v.parse().map_err(|_| format!("bad repeats '{v}'"))?,
+                    "center" => out.dock.center = parse_vec3_f64(v, "center")?,
+                    "size" => out.dock.size = parse_vec3_f64(v, "size")?,
+                    other => return Err(format!("unknown profiler dock option '{other}'")),
+                }
+                continue;
+            }
             match k.to_ascii_lowercase().as_str() {
                 "steps" | "n" | "prod" => {
                     out.md.steps = v
@@ -504,8 +520,8 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
         } else if !target_set {
             let t = tok.to_ascii_lowercase();
             match t.as_str() {
-                "md" => {
-                    out.target = "md".to_string();
+                "md" | "dock" => {
+                    out.target = t;
                     target_set = true;
                 }
                 other => {

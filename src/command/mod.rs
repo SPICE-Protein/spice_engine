@@ -365,10 +365,10 @@ pub struct DockPoseSummary {
 /// added as new `ProfilerTarget` variants.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfilerArgs {
-    /// Target profiler name, lower-cased (`md`).
+    /// Target profiler name, lower-cased (`md` or `dock`).
     pub target: String,
-    /// MD profiler options (only meaningful when `target == "md"`).
     pub md: crate::profiler::MdProfilerArgs,
+    pub dock: crate::profiler::DockProfilerArgs,
 }
 
 impl Default for ProfilerArgs {
@@ -376,6 +376,7 @@ impl Default for ProfilerArgs {
         Self {
             target: "md".to_string(),
             md: crate::profiler::MdProfilerArgs::default(),
+            dock: crate::profiler::DockProfilerArgs::default(),
         }
     }
 }
