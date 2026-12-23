@@ -1,0 +1,119 @@
+// Sandboxed SPICE Engine plugin contract.
+//
+// A guest receives only the capabilities declared by this world. It has no
+// WASI filesystem, network, wall clock, randomness, or raw host pointers.
+// The same contract can be implemented by Rust, C/C++, Go, and other
+// WebAssembly Component Model toolchains.
+package spice:plugin@0.1.0;
+
+interface types {
+  /// Plugin category used for capability discovery and validation.
+  enum plugin-kind {
+    analyzer,
+    metric-provider,
+    selection-provider,
+    runtime-callback,
+    workflow-step,
+    scorer,
+  }
+
+  record plugin-info {
+    name: string,
+    version: string,
+    kind: plugin-kind,
+    description: string,
+  }
+
+  /// A typed scalar exposed by an analyzer or metric provider.
+  variant value {
+    number(f64),
+    integer(s64),
+    flag(bool),
+    text(string),
+  }
+
+  record metric {
+    name: string,
+    value: value,
+  }
+
+  /// A stable atom selection. Indices refer to the host's current solute atom
+  /// order and are valid only for the frame identified by `frame-id`.
+  record selection {
+    name: string,
+    indices: list<u32>,
+  }
+
+  record frame-info {
+    frame-id: u64,
+    step: u64,
+    time-ps: f64,
+    atom-count: u32,
+    residue-count: u32,
+  }
+
+  /// Small, bounded event payload. Large coordinates are read through the
+  /// host frame functions instead of being copied into events.
+  variant event {
+    before-step(frame-info),
+    after-step(frame-info),
+    frame(frame-info),
+    checkpoint(string),
+    error(string),
+    run-complete(frame-info),
+  }
+
+  variant action {
+    none,
+    stop(string),
+    request-checkpoint(string),
+    emit(metric),
+  }
+
+  record plugin-option {
+    name: string,
+    value: value,
+  }
+}
+
+interface host {
+  use types.{frame-info, selection, value};
+
+  /// Emit a bounded diagnostic line. The host may drop lines over its limit.
+  log: func(message: string);
+
+  /// Read the current plugin configuration value.
+  get-option: func(name: string) -> option<value>;
+
+  /// Read frame metadata.
+  current-frame: func() -> frame-info;
+
+  /// Read a bounded list of atom coordinates for a selection. Coordinates are
+  /// flat xyz values in Angstroms. The host may reject oversized requests.
+  positions: func(selection: selection) -> result<list<f32>, string>;
+
+  /// Resolve a host selection expression such as `chain A`, `res 10:20`, or
+  /// `within 5 of ligand`.
+  select: func(expression: string) -> result<selection, string>;
+}
+
+interface plugin-api {
+  use types.{action, event, metric, plugin-info, plugin-option};
+
+  /// Describe the guest and its capability category.
+  info: func() -> plugin-info;
+
+  /// Called once after loading and whenever the host changes plugin options.
+  configure: func(options: list<plugin-option>) -> result<_, string>;
+
+  /// Process one runtime event and return at most one bounded host action.
+  on-event: func(event: event) -> result<action, string>;
+
+  /// Run a named analysis/workflow operation against the current frame.
+  invoke: func(operation: string, arguments: list<plugin-option>) -> result<list<metric>, string>;
+}
+
+world plugin {
+  import host;
+  export plugin-api;
+}

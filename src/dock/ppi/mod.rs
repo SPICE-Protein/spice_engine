@@ -1501,6 +1501,7 @@ fn dock_protein_protein_single(
                 cfg.lig_anm_rmsd,
             );
             pose.is_uniform_fallback = c.center.is_uniform_fallback;
+            pose.is_isolated_basin = c.is_isolated_basin || c.center.is_isolated_basin;
             pose.provenance_id = c.center.provenance_id;
             if pose.is_uniform_fallback && std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
                 eprintln!(
@@ -1540,6 +1541,7 @@ fn dock_protein_protein_single(
                     cfg.lig_anm_rmsd,
                 );
                 pose.is_uniform_fallback = true;
+                pose.is_isolated_basin = h.is_isolated_basin;
                 pose.provenance_id = h.provenance_id;
                 if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
                     eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=alternate", pose.provenance_id, pose.fft_score, pose.rank_score);
@@ -1596,6 +1598,7 @@ fn dock_protein_protein_single(
                         cfg.lig_anm_rmsd,
                     );
                     pose.is_uniform_fallback = true;
+                    pose.is_isolated_basin = h.is_isolated_basin;
                     pose.provenance_id = h.provenance_id;
                     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
                         eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=quantile", pose.provenance_id, pose.fft_score, pose.rank_score);
@@ -1948,13 +1951,38 @@ fn dock_protein_protein_single(
         .filter(|(_, p)| p.is_uniform_fallback)
         .map(|(_, p)| p.clone())
         .collect();
+    let rescue_ordered = rescue_pool.clone();
     rescue_pool.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
     let rescue_quota = rescue_pool.len().min(cfg.max_clusters);
     // Reserve a score-ranked slice directly from the complete rescue pool before filling
     // the remaining seats by spatial diversity. Selecting diversity first can discard a
     // native-like basin before the score-ranked safeguard gets a chance to see it.
-    let score_quota = rescue_quota.min((cfg.max_clusters / 3).max(1));
-    let mut retained_rescue = rescue_pool.iter().take(score_quota).cloned().collect::<Vec<_>>();
+    let isolated_count = rescue_pool.iter().filter(|p| p.is_isolated_basin).count();
+    let score_quota = rescue_quota.min(
+        if isolated_count > 0 {
+            isolated_count.max((cfg.max_clusters / 3).max(1))
+        } else {
+            (cfg.max_clusters / 3).max(1)
+        },
+    );
+    let mut retained_rescue = {
+        let mut isolated = rescue_ordered
+            .iter()
+            .filter(|p| p.is_isolated_basin)
+            .take(score_quota)
+            .cloned()
+            .collect::<Vec<_>>();
+        if isolated.len() < score_quota {
+            isolated.extend(
+                rescue_pool
+                    .iter()
+                    .filter(|p| !p.is_isolated_basin)
+                    .take(score_quota - isolated.len())
+                    .cloned(),
+            );
+        }
+        isolated
+    };
     let mut diverse_rescue = rescue_pool
         .into_iter()
         .skip(score_quota)

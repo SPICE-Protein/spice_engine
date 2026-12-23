@@ -1,0 +1,13 @@
+[package]
+name = "spice-wasm-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Guest SDK for SPICE Engine WebAssembly Component Model plugins"
+license = "Apache-2.0"
+repository = "https://github.com/SPICE-Protein/spice_engine"
+readme = "README.md"
+keywords = ["molecular-dynamics", "wasm", "webassembly", "wit", "plugins"]
+categories = ["science", "simulation", "wasm"]
+
+[dependencies]
+wit-bindgen = "0.61.1"

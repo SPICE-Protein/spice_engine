@@ -397,40 +397,45 @@ pub(super) fn calc_force_cpu(
         n_mol <= 256 && std::env::var_os("SPICE_DENSE_MOLECULE_ENERGY").is_some_and(|v| v == "1");
     let atom_to_mol = atom_to_mol_indices(n_std, mol_start_indices);
 
-    let result = pairs
-        .par_iter()
-        .fold(
-            || {
-                let mut f_std = CACHED_STD_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
-                let mut f_wat = CACHED_WAT_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
-                let mut f_mol = CACHED_MOL_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    type ScalarAccum = (
+        StdForceSoA,
+        Vec<ForcesOnWaterMol>,
+        f64,
+        f64,
+        Vec<f64>,
+        f64,
+    );
+    let init = || -> ScalarAccum {
+        let mut f_std = CACHED_STD_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let mut f_wat = CACHED_WAT_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let mut f_mol = CACHED_MOL_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
 
-                f_std.resize_zero(n_std);
+        f_std.resize_zero(n_std);
 
-                f_wat.truncate(0);
-                f_wat.resize(n_wat, ForcesOnWaterMol::default());
+        f_wat.truncate(0);
+        f_wat.resize(n_wat, ForcesOnWaterMol::default());
 
-                f_mol.truncate(0);
-                if track_molecule_energy {
-                    f_mol.resize(n_mol * n_mol, 0.0_f64);
-                }
+        f_mol.truncate(0);
+        if track_molecule_energy {
+            f_mol.resize(n_mol * n_mol, 0.0_f64);
+        }
 
-                (
-                    f_std, f_wat, 0.0_f64, // Virial sum
-                    0.0_f64, // Energy sum
-                    f_mol,   // Per-pair
-                    0.0_f64, // Alchemical dH/dlambda
-                )
-            },
-            |(
-                mut f_std,
-                mut f_wat,
-                mut virial,
-                mut energy,
-                mut energy_between_mols,
-                mut alch_dh_dl,
-            ),
-             p| {
+        (
+            f_std, f_wat, 0.0_f64, // Virial sum
+            0.0_f64, // Energy sum
+            f_mol,   // Per-pair
+            0.0_f64, // Alchemical dH/dlambda
+        )
+    };
+    let fold_pair = |acc: ScalarAccum, p: &CompactNonBondedPair| {
+        let (
+            mut f_std,
+            mut f_wat,
+            mut virial,
+            mut energy,
+            mut energy_between_mols,
+            mut alch_dh_dl,
+        ) = acc;
                 let e_pair;
                 let mut dh_dl_pair = 0.0f32;
 
@@ -570,17 +575,31 @@ pub(super) fn calc_force_cpu(
                     }
                 }
 
-                (
-                    f_std,
-                    f_wat,
-                    virial,
-                    energy,
-                    energy_between_mols,
-                    alch_dh_dl,
-                )
-            },
+        (
+            f_std,
+            f_wat,
+            virial,
+            energy,
+            energy_between_mols,
+            alch_dh_dl,
         )
-        .reduce(
+    };
+    // The scalar stream is usually a small tail (1-4 scaling / tails).
+    // Parallelising a few thousand pairs over many workers makes every fold
+    // state allocate and reduce a dense water accumulator, which can cost
+    // more than the pair loop itself. Run small tails serially in one state;
+    // large scalar streams keep parallel workers but bound the split count.
+    const SCALAR_SERIAL_MAX_PAIRS: usize = 16_384;
+    let result = if pairs.len() < SCALAR_SERIAL_MAX_PAIRS {
+        pairs.iter().fold(init(), &fold_pair)
+    } else {
+        let threads = rayon::current_num_threads().max(1);
+        let min_len = (pairs.len() / (threads * 4)).clamp(512, 4096);
+        pairs
+            .par_iter()
+            .with_min_len(min_len)
+            .fold(init, &fold_pair)
+            .reduce(
             || {
                 (
                     StdForceSoA::default(),
@@ -642,7 +661,8 @@ pub(super) fn calc_force_cpu(
                     dhdl_a + dhdl_b,
                 )
             },
-        );
+        )
+    };
     let (f_std, f_wat, virial, energy, energy_between_mols, dhdl) = result;
     (
         f_std.into_vec(n_std),

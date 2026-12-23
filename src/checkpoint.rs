@@ -687,6 +687,8 @@ fn restore_engine_and_session(
             skip_water_thermostat: ob[6],
             snapshots_during_equilibration: ob[7],
             snapshots_during_energy_min: ob[8],
+            // Timing-only diagnostic; never persisted, off on restore.
+            dense_phase_timing: false,
         },
         ..Default::default()
     };
@@ -912,6 +914,10 @@ fn restore_engine_and_session(
         metrics_options: MetricsOptions::default(),
         vars: ss.vars,
         ppi_router: Default::default(),
+        callbacks: Default::default(),
+        analyzers: crate::command::builtin_analyzer_registry(),
+        workflow: Default::default(),
+        schema: crate::command::builtin_command_schema(),
     });
 
     Ok((engine, session))

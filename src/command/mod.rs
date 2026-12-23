@@ -9,14 +9,24 @@
 //! Syntax is ChimeraX-inspired: `<verb> [positional...] [key=value...]`.
 
 mod alchemical;
+mod analyzer;
+mod callbacks;
 mod dock;
 mod exec;
 mod parse;
+mod schema;
+mod selection;
+mod workflow;
 
+pub use analyzer::{Analyzer, AnalyzerContext, AnalyzerRegistry, AnalyzerResult, AnalyzerValue, builtin_analyzer_registry};
+pub use callbacks::{CallbackAction, CallbackRegistry, RuntimeCallback, RuntimeEvent};
 pub use exec::format_metric_line;
+pub use schema::{CommandArgument, CommandHandler, CommandSchema, CommandSpec, CommandValueType, builtin_command_schema, metric_choices};
+pub use selection::{Selection, SelectionExpr, parse_selection, resolve_selection};
+pub use workflow::{CheckpointPolicy, Condition, ErrorPolicy, WorkflowConfig, WorkflowReport, parse_condition};
 pub use parse::{
     complete_command, expand_vars, metric_canonical_name, parse_command, parse_format_name,
-    parse_metric_name, parse_secs, split_semicolons,
+    parse_extension_tokens, parse_metric_name, parse_secs, split_semicolons,
 };
 
 use std::collections::BTreeMap;
@@ -25,7 +35,7 @@ use crate::engine::TrajectoryFormat;
 use crate::equilibrate::EquilConfig;
 use crate::metrics::{Metric, MetricsData, MetricsOptions};
 
-/// Arguments for `open <path.cif> [ph=...] [temp=...] [pressure=...] [ionic=...] [box_pad=...]`.
+/// Arguments for `open <path.pdb|path.cif> [ph=...] [temp=...] [pressure=...] [ionic=...] [repair=auto]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenArgs {
     pub path: String,
@@ -37,6 +47,8 @@ pub struct OpenArgs {
     pub relax_iters: usize,
     pub tolerance: f32,
     pub strict_incomplete: bool,
+    /// Reconstruct supported missing heavy sidechain atoms before strict validation.
+    pub repair_missing_sidechains: bool,
 }
 
 impl Default for OpenArgs {
@@ -51,6 +63,7 @@ impl Default for OpenArgs {
             relax_iters: 2000,
             tolerance: 2.0,
             strict_incomplete: true,
+            repair_missing_sidechains: false,
         }
     }
 }
@@ -342,6 +355,27 @@ pub struct DockPoseSummary {
     pub cnn_affinity: Option<f32>,
 }
 
+/// Subcommands for `profiler <md|...> [key=value ...]`.
+///
+/// Today only `md` exists; `ppi` / `pmi` profilers are planned and will be
+/// added as new `ProfilerTarget` variants.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfilerArgs {
+    /// Target profiler name, lower-cased (`md`).
+    pub target: String,
+    /// MD profiler options (only meaningful when `target == "md"`).
+    pub md: crate::profiler::MdProfilerArgs,
+}
+
+impl Default for ProfilerArgs {
+    fn default() -> Self {
+        Self {
+            target: "md".to_string(),
+            md: crate::profiler::MdProfilerArgs::default(),
+        }
+    }
+}
+
 /// Strongly-typed SPICE Engine Command AST.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineCommand {
@@ -350,6 +384,10 @@ pub enum EngineCommand {
     Equilibrate(EquilArgs),
     Run {
         steps: Option<usize>,
+    },
+    Repeat {
+        count: usize,
+        command: String,
     },
     Step {
         count: usize,
@@ -385,6 +423,7 @@ pub enum EngineCommand {
     Watch(Vec<Metric>),
     Measure(Vec<Metric>),
     Pockets(PocketsArgs),
+    Profiler(ProfilerArgs),
     Dock(DockArgs),
     DockPpi(DockPpiArgs),
     Fep(FepArgs),
@@ -422,6 +461,22 @@ pub enum EngineCommand {
     Help {
         topic: Option<String>,
     },
+    Analyze {
+        name: String,
+        selection: Option<String>,
+        arguments: Vec<(String, String)>,
+    },
+    Select {
+        expression: String,
+    },
+    If {
+        condition: String,
+        command: String,
+    },
+    Workflow {
+        action: String,
+        value: Option<String>,
+    },
     Quit,
 }
 
@@ -440,6 +495,9 @@ pub struct CommandReport {
     pub script_request: Option<String>,
     pub load_state_request: Option<String>,
     pub dock_poses: Option<Vec<DockPoseSummary>>,
+    /// Structured MD profiler report when the command was `profiler md`.
+    pub profiler_report: Option<crate::profiler::MdProfilerReport>,
+    pub analyzer_result: Option<AnalyzerResult>,
 }
 
 impl CommandReport {
@@ -526,6 +584,8 @@ impl CommandReport {
             "paused": self.paused,
             "should_quit": self.should_quit,
             "load_state_request": self.load_state_request,
+            "profiler": self.profiler_report.as_ref().map(|r| r.to_json()),
+            "analyzer": self.analyzer_result.as_ref().map(|r| r.to_json()),
             "dock_poses": self.dock_poses.as_ref().map(|poses| {
                 poses
                     .iter()
@@ -559,6 +619,8 @@ impl CommandReport {
             script_request: None,
             load_state_request: None,
             dock_poses: None,
+            profiler_report: None,
+            analyzer_result: None,
         };
         for r in reports {
             out.logs.extend(r.logs);
@@ -591,6 +653,12 @@ impl CommandReport {
             if r.dock_poses.is_some() {
                 out.dock_poses = r.dock_poses;
             }
+            if r.profiler_report.is_some() {
+                out.profiler_report = r.profiler_report;
+            }
+            if r.analyzer_result.is_some() {
+                out.analyzer_result = r.analyzer_result;
+            }
         }
         out
     }
@@ -605,6 +673,10 @@ pub struct CommandSession {
     pub metrics_options: MetricsOptions,
     pub vars: BTreeMap<String, String>,
     pub ppi_router: PpiRouterParams,
+    pub callbacks: CallbackRegistry,
+    pub analyzers: AnalyzerRegistry,
+    pub workflow: WorkflowConfig,
+    pub schema: CommandSchema,
 }
 
 impl Default for CommandSession {
@@ -624,6 +696,28 @@ impl Default for CommandSession {
             metrics_options: MetricsOptions::default(),
             vars: BTreeMap::new(),
             ppi_router: PpiRouterParams::default(),
+            callbacks: CallbackRegistry::default(),
+            analyzers: builtin_analyzer_registry(),
+            workflow: WorkflowConfig::default(),
+            schema: builtin_command_schema(),
         }
+    }
+}
+
+impl CommandSession {
+    pub fn command_schema(&self) -> &CommandSchema {
+        &self.schema
+    }
+
+    pub fn register_command_spec(&mut self, spec: CommandSpec) -> Result<(), String> {
+        self.schema.register(spec)
+    }
+
+    pub fn register_command_handler(
+        &mut self,
+        spec: CommandSpec,
+        handler: std::sync::Arc<dyn CommandHandler>,
+    ) -> Result<(), String> {
+        self.schema.register_handler(spec, handler)
     }
 }

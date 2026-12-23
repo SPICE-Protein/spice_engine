@@ -32,7 +32,8 @@ use bio_files::{
 
 use crate::engine::md_core::{
     AtomDynamics, CHARGE_UNIT_SCALER, ComputationDevice, DistanceRestraint,
-    ForceFieldParamsIndexed, LjTables, MdState, NeighborsNb, SimBox, add_ions,
+    ForceFieldParamsIndexed, LINCS_ITER_DEFAULT, LINCS_ORDER_DEFAULT, LjTables, MdState,
+    NeighborsNb, SimBox, add_ions,
 };
 
 /// Add items from one parameter set to the other. If there are duplicates, the second set's overrides
@@ -76,8 +77,13 @@ impl Default for HydrogenConstraint {
         // HydrogenConstraint::Shake {
         //     shake_tolerance: SHAKE_TOL_DEFAULT,
         // }
-        // GROMACS defaults here.
-        HydrogenConstraint::Linear { order: 4, iter: 1 }
+        // H-only constraints (single heavy parent per H) are dominated by
+        // uncoupled bonds; one LINCS pass already reaches ~1e-5 Å max bond
+        // residual. Keep the MDP importer's explicit order for general input.
+        HydrogenConstraint::Linear {
+            order: LINCS_ORDER_DEFAULT,
+            iter: LINCS_ITER_DEFAULT,
+        }
     }
 }
 

@@ -1,5 +1,9 @@
 use super::worker::{EngineStatus, UiSnapshot};
+use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
+
+use na_seq::Element;
 
 use spice_engine::builder::BuildOptions;
 use spice_engine::command::{CommandSession, OpenArgs, format_metric_line, metric_canonical_name};
@@ -7,10 +11,16 @@ use spice_engine::engine::SpiceEngine;
 use spice_engine::engine::md_core::{ComputationDevice, params::FfParamSet};
 use spice_engine::env::EnvParams;
 use spice_engine::metrics::{Metric, MetricsData};
-use spice_engine::structure::{AtomInput, StructureInput, build_from_input};
+use spice_engine::structure::{AtomInput, StructureInput, build_from_input, one_letter_from_resname};
 
 pub(super) fn mmcif_to_input(mm: &bio_files::MmCif) -> Result<StructureInput, String> {
     let mut input = StructureInput::default();
+    let mut atom_chain = HashMap::new();
+    for chain in &mm.chains {
+        for &atom_sn in &chain.atom_sns {
+            atom_chain.insert(atom_sn, chain.id.clone());
+        }
+    }
     for r in &mm.residues {
         if matches!(r.res_type, bio_files::ResidueType::Water) {
             continue;
@@ -26,7 +36,11 @@ pub(super) fn mmcif_to_input(mm: &bio_files::MmCif) -> Result<StructureInput, St
                 continue;
             };
             input.push(AtomInput {
-                chain_id: "A".to_string(),
+                chain_id: r
+                    .atom_sns
+                    .iter()
+                    .find_map(|sn| atom_chain.get(sn).cloned())
+                    .unwrap_or_else(|| "A".to_string()),
                 res_seq: r.serial_number as i32,
                 res_name: res_name.clone(),
                 atom_name: a
@@ -52,6 +66,102 @@ pub(super) fn mmcif_to_input(mm: &bio_files::MmCif) -> Result<StructureInput, St
 pub(super) fn load_mmcif_to_input(path: &Path) -> Result<StructureInput, String> {
     let mm = bio_files::MmCif::load(path).map_err(|e| format!("mmcif load error: {e}"))?;
     mmcif_to_input(&mm)
+}
+
+fn pdb_element(atom_name: &str, field: &str) -> Element {
+    let symbol = field.trim();
+    if !symbol.is_empty() {
+        if let Ok(e) = Element::from_letter(symbol) {
+            return e;
+        }
+    }
+    let name = atom_name.trim_start_matches(|c: char| c.is_ascii_digit());
+    let symbol = name.chars().take(2).collect::<String>();
+    Element::from_letter(&symbol[..1.min(symbol.len())]).unwrap_or(Element::Other)
+}
+
+pub(super) fn load_pdb_to_input(path: &Path) -> Result<StructureInput, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("PDB read error: {e}"))?;
+    let mut input = StructureInput::default();
+    let mut selected: HashMap<(String, i32, char, String), (f32, char, AtomInput)> = HashMap::new();
+    let mut model = 0usize;
+    for line in text.lines() {
+        if line.starts_with("MODEL") {
+            model += 1;
+            if model > 1 {
+                break;
+            }
+            continue;
+        }
+        if line.starts_with("ENDMDL") {
+            if model > 0 {
+                break;
+            }
+            continue;
+        }
+        if !(line.starts_with("ATOM  ") || line.starts_with("HETATM")) {
+            continue;
+        }
+        if line.len() < 54 {
+            continue;
+        }
+        let atom_name = line[12..16].trim().to_string();
+        let alt = line.as_bytes().get(16).copied().unwrap_or(b' ') as char;
+        let res_name = line[17..20].trim().to_ascii_uppercase();
+        if one_letter_from_resname(&res_name).is_none() {
+            continue;
+        }
+        let chain = line[21..22].to_string();
+        let res_seq: i32 = line[22..26].trim().parse().unwrap_or(0);
+        let insertion = line.as_bytes().get(26).copied().unwrap_or(b' ') as char;
+        let insertion_code = match insertion {
+            ' ' | '\0' => 0,
+            c if c.is_ascii_uppercase() => (c as i32) - ('A' as i32) + 1,
+            c if c.is_ascii_lowercase() => (c as i32) - ('a' as i32) + 1,
+            _ => 99,
+        };
+        let key_seq = res_seq.saturating_mul(100) + insertion_code;
+        let occupancy: f32 = line.get(54..60).and_then(|s| s.trim().parse().ok()).unwrap_or(1.0);
+        let element = pdb_element(&atom_name, line.get(76..78).unwrap_or(""));
+        let x: f32 = line[30..38].trim().parse().unwrap_or(0.0);
+        let y: f32 = line[38..46].trim().parse().unwrap_or(0.0);
+        let z: f32 = line[46..54].trim().parse().unwrap_or(0.0);
+        let atom = AtomInput {
+            chain_id: chain.clone(),
+            res_seq: key_seq,
+            res_name,
+            atom_name,
+            element,
+            x,
+            y,
+            z,
+            occupancy,
+        };
+        let key = (chain, key_seq, insertion, atom.atom_name.clone());
+        let alt_rank = |c: char| match c {
+            ' ' => 3,
+            'A' => 2,
+            '1' => 1,
+            _ => 0,
+        };
+        if selected.get(&key).is_none_or(|(old_occ, old_alt, _)| {
+            occupancy > *old_occ || (occupancy == *old_occ && alt_rank(alt) > alt_rank(*old_alt))
+        }) {
+            selected.insert(key, (occupancy, alt, atom));
+        }
+    }
+    let mut atoms: Vec<_> = selected.into_values().map(|(_, _, atom)| atom).collect();
+    atoms.sort_by(|a, b| {
+        a.chain_id
+            .cmp(&b.chain_id)
+            .then(a.res_seq.cmp(&b.res_seq))
+            .then(a.atom_name.cmp(&b.atom_name))
+    });
+    input.atoms = atoms;
+    if input.atoms.is_empty() {
+        return Err("no standard amino-acid ATOM records found in PDB".to_string());
+    }
+    Ok(input)
 }
 
 #[cfg(feature = "network")]
@@ -82,6 +192,7 @@ pub(super) fn build_engine_from_input(
     opts.relax_iters = Some(args.relax_iters);
     opts.energy_minimization_tolerance = args.tolerance;
     opts.strict_incomplete_residues = args.strict_incomplete;
+    opts.repair_missing_sidechains = args.repair_missing_sidechains;
     if args.box_pad_a > 0.0 {
         opts.box_padding_angstrom = args.box_pad_a;
     }
@@ -92,7 +203,17 @@ pub(super) fn build_engine_from_open(
     param_set: &FfParamSet,
     args: &OpenArgs,
 ) -> Result<SpiceEngine, String> {
-    let input = load_mmcif_to_input(Path::new(&args.path))?;
+    let path = Path::new(&args.path);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let input = match ext.as_str() {
+        "pdb" | "ent" => load_pdb_to_input(path)?,
+        "cif" | "mmcif" => load_mmcif_to_input(path)?,
+        _ => return Err(format!("unsupported structure format '.{ext}' (expected .pdb, .ent, .cif, or .mmcif)")),
+    };
     build_engine_from_input(param_set, &input, args)
 }
 

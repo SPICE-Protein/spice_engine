@@ -1,0 +1,74 @@
+name: linux-arm64
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cli:
+    name: Linux ARM64 CLI
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build SPICE Engine CLI
+        run: cargo build --release --features tui --bin spice-engine
+
+      - name: Check CLI binary
+        run: |
+          file target/release/spice-engine
+          target/release/spice-engine --help
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: spice-engine-linux-arm64
+          path: target/release/spice-engine
+          if-no-files-found: error
+
+  python:
+    name: Linux ARM64 Python wheel (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: arm64
+
+      - name: Build Linux ARM64 wheel and source distribution
+        uses: PyO3/maturin-action@v1
+        with:
+          target: aarch64
+          args: --release --interpreter python${{ matrix.python }} --out dist
+          manylinux: auto
+
+      - name: Inspect wheel architecture
+        shell: bash
+        run: |
+          python -m pip install --no-index --find-links dist spice_engine --force-reinstall
+          python -c 'import platform, spice_engine; print(platform.machine()); print(spice_engine.__file__)'
+
+      - name: Upload Python artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: spice-engine-linux-arm64-py${{ matrix.python }}
+          path: dist/*
+          if-no-files-found: error

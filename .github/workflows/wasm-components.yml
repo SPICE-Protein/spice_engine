@@ -1,0 +1,37 @@
+name: wasm-components
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  contract:
+    name: WIT contract, guest SDK, and native host
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Parse and test the canonical WIT contract
+        run: cargo test -p spice-wasm-contract
+
+      - name: Check guest SDK bindings for wasm32
+        run: cargo check -p spice-wasm-plugin-sdk --target wasm32-unknown-unknown
+
+      - name: Check the native Component Model host
+        run: cargo check -p spice-wasm-host
+
+      - name: Verify the workspace has no GitHub fork dependency
+        shell: bash
+        run: |
+          cargo tree -e normal > /tmp/spice-tree.txt
+          if grep -Eiq 'github\.com/SPICE-Protein/(bio_files|ewald|dynamics)' /tmp/spice-tree.txt; then
+            echo "::error::external SPICE fork remains in the dependency graph"
+            grep -Ei 'github\.com/SPICE-Protein/(bio_files|ewald|dynamics)' /tmp/spice-tree.txt
+            exit 1
+          fi

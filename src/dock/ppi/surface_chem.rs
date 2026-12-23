@@ -1112,6 +1112,7 @@ pub fn generate_patch_dock_seeds(
                 translation: best_t,
                 fft_score: best_sc + 0.25 * (-mj),
                 is_uniform_fallback: false,
+                is_isolated_basin: false,
                 provenance_id: usize::MAX,
             }
         })

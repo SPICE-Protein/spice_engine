@@ -1,0 +1,17 @@
+[package]
+name = "spice-wasm-host"
+version = "0.1.0"
+edition = "2024"
+description = "Sandboxed WebAssembly Component Model host for SPICE Engine plugins"
+license = "Apache-2.0"
+repository = "https://github.com/SPICE-Protein/spice_engine"
+readme = "README.md"
+keywords = ["molecular-dynamics", "wasm", "webassembly", "wit", "plugins"]
+categories = ["science", "simulation", "wasm"]
+
+[dependencies]
+spice-wasm-contract = { path = "../spice-wasm-contract" }
+wasmtime = { version = "50", default-features = false, features = ["cranelift", "runtime", "component-model"] }
+
+[dev-dependencies]
+wit-parser = "0.239"

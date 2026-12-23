@@ -7,10 +7,9 @@
 # cp tag MUST match the runtime Python — otherwise pip rejects it with
 # "not a supported wheel on this platform" (e.g. a cp39 wheel on a 3.12 runtime).
 #
-# Git deps: `Cargo.toml` uses `https://` URLs to the PUBLIC SPICE-Protein forks
-# (ewald/dynamics), so CI needs no credentials and no SSH->HTTPS rewrite.
-# linux/aarch64 is deferred (maturin cross-build can't find an aarch64 CPython
-# reliably); re-add with a native ARM runner or proper QEMU/manylinux when needed.
+# Local fork crates are workspace members under `crates/`, so CI does not need
+# GitHub fork credentials or an SSH-to-HTTPS rewrite. Linux ARM64 builds live in
+# `.github/workflows/linux-arm64.yml` and run on native ARM runners.
 #
 # Trigger: push to main/master, tag `v*`, or manual "Run workflow".
 name: build-wheels
@@ -71,9 +70,8 @@ jobs:
             target: x86_64
             python: "3.10"
             interpreter: python3.10
-          # NOTE: linux/aarch64 (Jetson, ARM cloud) is deferred — maturin's
-          # cross-build can't find an aarch64 CPython reliably; re-add with the
-          # proper manylinux docker/QEMU or a native ARM runner when needed.
+          # Linux ARM64 is built and tested by the native ARM workflow in
+          # `.github/workflows/linux-arm64.yml`.
           # Windows x86_64
           - os: windows-latest
             target: x86_64

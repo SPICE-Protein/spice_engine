@@ -1,5 +1,6 @@
 # Deployment helpers for spice_engine.
 # Usage: make build | check | test | install | wheel | clean
+#        make wheel-generic | wheel-x86-v3 | wheel-arm-native
 # Override the interpreter when deploying elsewhere: make install PY=/path/to/python
 
 PY ?= /opt/homebrew/Caskroom/miniconda/base/envs/spice/bin/python
@@ -19,7 +20,18 @@ else
   DEV_RUSTFLAGS :=
 endif
 
-.PHONY: build check test install wheel clean release-check web-check wasm wasm-simd web-smoke web-verify web-serve web-dist web-nightly web-apitest
+# --- Native codegen tiers --------------------------------------------------------
+# Runtime dispatch already selects AVX-512/AVX2/NEON kernels, but the scalar path
+# and auto-vectorized loops only get FMA/AVX2 when the compiler is told the
+# target ISA. Keep a portable baseline build and opt-in native-ISA wheels:
+#   generic      : baseline target ISA (runs on any CPU of the target arch)
+#   x86-64-v3    : AVX2+FMA (Haswell 2013+; Linux x86_64 wheel tier)
+#   arm64-native : host ARM64 CPU features (build on the deployment machine)
+GENERIC_RUSTFLAGS := $(DEV_RUSTFLAGS)
+X86_V3_RUSTFLAGS := $(DEV_RUSTFLAGS) -C target-cpu=x86-64-v3
+ARM_NATIVE_RUSTFLAGS := $(DEV_RUSTFLAGS) -C target-cpu=native
+
+.PHONY: build check test install install-x86-v3 install-arm-native wheel wheel-generic wheel-x86-v3 wheel-arm-native clean release-check web-check wasm wasm-simd web-smoke web-verify web-serve web-dist web-nightly web-apitest
 
 ## Compile the native lib only (fast feedback, no Python bindings).
 build:
@@ -33,13 +45,31 @@ check:
 test:
 	cargo test --release
 
-## Build + install the Python extension into the active env (dev loop).
+## Build + install the Python extension into the active env (dev loop, generic ISA).
 install:
-	CONDA_PREFIX=$(VENV) VIRTUAL_ENV=$(VENV) RUSTFLAGS="$(DEV_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin develop --release
+	CONDA_PREFIX=$(VENV) VIRTUAL_ENV=$(VENV) RUSTFLAGS="$(GENERIC_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin develop --release
 
-## Build a distributable wheel into target/wheels.
-wheel:
-	RUSTFLAGS="$(DEV_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin build --release
+## Dev-loop install with x86-64-v3 (AVX2+FMA) codegen. x86_64 hosts only.
+install-x86-v3:
+	CONDA_PREFIX=$(VENV) VIRTUAL_ENV=$(VENV) RUSTFLAGS="$(X86_V3_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin develop --release
+
+## Dev-loop install with host-native ARM64 codegen. ARM64 hosts only.
+install-arm-native:
+	CONDA_PREFIX=$(VENV) VIRTUAL_ENV=$(VENV) RUSTFLAGS="$(ARM_NATIVE_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin develop --release
+
+## Build a distributable baseline (portable ISA) wheel into target/wheels.
+wheel: wheel-generic
+
+wheel-generic:
+	RUSTFLAGS="$(GENERIC_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin build --release
+
+## Build an x86-64-v3 (AVX2+FMA) wheel into target/wheels/x86-64-v3.
+wheel-x86-v3:
+	RUSTFLAGS="$(X86_V3_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin build --release --out target/wheels/x86-64-v3
+
+## Build a host-native ARM64 wheel into target/wheels/arm64-native.
+wheel-arm-native:
+	RUSTFLAGS="$(ARM_NATIVE_RUSTFLAGS) $(RUSTFLAGS)" $(PY) -m maturin build --release --out target/wheels/arm64-native
 
 ## Validate the same release surfaces used by CI.
 release-check:

@@ -33,6 +33,7 @@ pub struct FftHit {
     pub fft_score: f64,
     /// Whether this hit came from the uniform SO(3) fallback pool.
     pub is_uniform_fallback: bool,
+    pub is_isolated_basin: bool,
     pub provenance_id: usize,
 }
 
@@ -893,6 +894,7 @@ fn eval_rotations_raw(
                             translation,
                             fft_score: (s as f64) * inv_n3,
                             is_uniform_fallback: false,
+                            is_isolated_basin: false,
                             provenance_id: usize::MAX,
                         }
                     })

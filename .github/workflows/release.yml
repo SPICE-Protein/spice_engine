@@ -48,7 +48,9 @@ jobs:
             target: aarch64
             python: '3.12'
             interpreter: python3.12
-            rustflags: ''
+            # Native ARM64 codegen (runner is Apple Silicon); keeps NEON/FMA
+            # scalar + auto-vectorized paths at full speed for this wheel tier.
+            rustflags: '-C target-cpu=native'
           - os: windows-latest
             target: x86_64
             python: '3.12'

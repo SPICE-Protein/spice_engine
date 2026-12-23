@@ -456,26 +456,71 @@ impl MdState {
         // ~10^6-pair stream. Rayon preserves element order, so the scalar
         // stream and the candidate stream stay byte-identical to the serial
         // walk they replace.
-        let mut candidates: Vec<NumericSimdPair> = pairs_std_std
-            .par_iter()
-            .filter(|p| {
-                !p.scale_14 && !p.alch_interaction && p.calc_lj && p.calc_coulomb && !p.water_full
-            })
-            .map(|pair| {
-                let (BodyRef::NonWater(tgt), BodyRef::NonWater(src)) = (pair.tgt, pair.src) else {
-                    unreachable!("eligible SIMD pair must be standard atoms")
-                };
-                let (sigma, epsilon, c4) = self.lj_tables.lookup(&pair.lj_indices);
-                NumericSimdPair {
-                    tgt: tgt as u32,
-                    src: src as u32,
-                    sigma,
-                    epsilon,
-                    c4,
-                    charge_product: self.atoms[tgt].partial_charge * self.atoms[src].partial_charge,
+        // Classify the std-std stream into a reused candidate buffer. Rayon's
+        // `filter` is unindexed, so `collect()` builds fresh per-worker lists
+        // on every rebuild; instead partition into fixed chunks, let each
+        // chunk compact in place into the matching output slice, then pack the
+        // chunk prefixes sequentially. Order is identical to the old
+        // `par_iter().filter().map().collect()` stream.
+        let mut candidates = std::mem::take(&mut self.simd_candidates_scratch);
+        let mut candidate_chunk_counts = std::mem::take(&mut self.simd_candidates_chunk_counts);
+        const CANDIDATE_CHUNK: usize = 1024;
+        let src_len = pairs_std_std.len();
+        candidates.clear();
+        candidates.resize(
+            src_len,
+            NumericSimdPair {
+                tgt: 0,
+                src: 0,
+                sigma: 0.0,
+                epsilon: 0.0,
+                c4: 0.0,
+                charge_product: 0.0,
+            },
+        );
+        candidate_chunk_counts.clear();
+        pairs_std_std
+            .par_chunks(CANDIDATE_CHUNK)
+            .zip(candidates.par_chunks_mut(CANDIDATE_CHUNK))
+            .map(|(src_chunk, out_chunk)| {
+                let mut n = 0usize;
+                for pair in src_chunk {
+                    if pair.scale_14
+                        || pair.alch_interaction
+                        || !pair.calc_lj
+                        || !pair.calc_coulomb
+                        || pair.water_full
+                    {
+                        continue;
+                    }
+                    let (BodyRef::NonWater(tgt), BodyRef::NonWater(src)) = (pair.tgt, pair.src)
+                    else {
+                        unreachable!("eligible SIMD pair must be standard atoms")
+                    };
+                    let (sigma, epsilon, c4) = self.lj_tables.lookup(&pair.lj_indices);
+                    out_chunk[n] = NumericSimdPair {
+                        tgt: tgt as u32,
+                        src: src as u32,
+                        sigma,
+                        epsilon,
+                        c4,
+                        charge_product: self.atoms[tgt].partial_charge
+                            * self.atoms[src].partial_charge,
+                    };
+                    n += 1;
                 }
+                n
             })
-            .collect();
+            .collect_into_vec(&mut candidate_chunk_counts);
+        let mut kept = 0usize;
+        for (chunk_idx, &count) in candidate_chunk_counts.iter().enumerate() {
+            let start = chunk_idx * CANDIDATE_CHUNK;
+            if count > 0 && kept != start {
+                candidates.copy_within(start..start + count, kept);
+            }
+            kept += count;
+        }
+        candidates.truncate(kept);
         let scalar_std: Vec<CompactNonBondedPair> = pairs_std_std
             .par_iter()
             .filter(|p| {
@@ -484,25 +529,21 @@ impl MdState {
             .map(CompactNonBondedPair::from)
             .collect();
         self.scalar_pairs.extend(scalar_std);
-        // Pairs covered by complete water SIMD batches must leave the scalar
-        // stream exactly when a dispatch consumes those batches
-        // (`water_simd_enabled` is gated on `WATER_SIMD_ACTIVE`); the batch
-        // tail stays scalar.
-        let scalar_sw: Vec<CompactNonBondedPair> = pairs_std_water
-            .par_iter()
-            .filter(|p| !(p.water_full && alch_mol_idx.is_none() && ws_simd_on))
-            .cloned()
-            .collect();
-        self.scalar_pairs.extend(scalar_sw);
-        // Same creation order as the candidate list: the first
-        // `water_water_simd_full` pairs are batch-covered.
-        let scalar_ww: Vec<CompactNonBondedPair> = pairs_water_water
-            .par_iter()
-            .enumerate()
-            .filter(|(idx, p)| !(p.water_full && *idx < water_water_simd_full))
-            .map(|(_, p)| p.clone())
-            .collect();
-        self.scalar_pairs.extend(scalar_ww);
+        // Pairs covered by complete water SIMD batches leave the scalar
+        // stream; the batch tail stays scalar. In the common non-alchemical
+        // path the class is homogeneous, so avoid re-scanning 200k/600k pair
+        // rows with a parallel filter just to discover the stream is empty
+        // (or to copy only the <=7 tail entries).
+        let ws_all_scalar = !(ws_simd_on && alch_mol_idx.is_none());
+        if ws_all_scalar {
+            self.scalar_pairs.extend(pairs_std_water.iter().cloned());
+        }
+        if alch_mol_idx.is_none() && water_water_simd_active {
+            self.scalar_pairs
+                .extend(pairs_water_water[water_water_simd_full..].iter().cloned());
+        } else {
+            self.scalar_pairs.extend(pairs_water_water.iter().cloned());
+        }
         {
             // Same streaming for water-solute batches; the ring tail (<=7)
             // re-enters the scalar stream below, exactly as before.
@@ -558,7 +599,9 @@ impl MdState {
         // stream compatible with cluster-level pruning.
         candidates
             .par_sort_unstable_by_key(|p| (p.tgt as usize / 16, p.src as usize / 16, p.tgt, p.src));
-        let cluster_pairs: Vec<(u32, u32)> = candidates.iter().map(|p| (p.tgt, p.src)).collect();
+        let mut cluster_pairs = std::mem::take(&mut self.cluster_pairs_scratch);
+        cluster_pairs.clear();
+        cluster_pairs.extend(candidates.iter().map(|p| (p.tgt, p.src)));
         self.neighbors_nb.std_cluster_stream =
             crate::forcefield::neighbors::ClusterPairStream::from_pairs(&cluster_pairs, 16)
                 .expect("fixed non-zero cluster size");
@@ -580,6 +623,9 @@ impl MdState {
             water_full: false,
         }));
         self.scalar_pairs.extend(simd_tail);
+        self.simd_candidates_scratch = candidates;
+        self.simd_candidates_chunk_counts = candidate_chunk_counts;
+        self.cluster_pairs_scratch = cluster_pairs;
         self.simd_pair_count = self.simd_pairs.len();
         self.scalar_pair_count = self.scalar_pairs.len();
         // Every pair must land in exactly one stream: SIMD, scalar (incl. both
@@ -600,7 +646,15 @@ impl MdState {
     /// We return the values for the case of not running SPME every step; store them for application
     /// in future steps.
     pub(crate) fn handle_spme_recip(&mut self, dev: &ComputationDevice) -> (Vec<Vec3>, f64, f64) {
-        let (pos_all, q_all) = self.pack_pme_pos_q();
+        Self::pack_pme_pos_q_into(
+            &self.atoms,
+            &self.water,
+            &self.cell,
+            &mut self.pme_pos_scratch,
+            &mut self.pme_q_scratch,
+        );
+        let pos_all = &self.pme_pos_scratch;
+        let q_all = &self.pme_q_scratch;
         let schedule = staged_decoupling_schedule(self.alchemical.lambda);
         let scale = schedule.coulomb_scale as f64;
         let alch_atom_range = self.alchemical_atom_range();
@@ -797,29 +851,50 @@ impl MdState {
     pub(crate) fn pack_pme_pos_q(&self) -> (Vec<Vec3>, Vec<f32>) {
         let n_std = self.atoms.len();
         let n_wat = self.water.len();
+        let cap = n_std + 3 * n_wat;
+        let mut pos = Vec::with_capacity(cap);
+        let mut q = Vec::with_capacity(cap);
+        Self::pack_pme_pos_q_into(&self.atoms, &self.water, &self.cell, &mut pos, &mut q);
+        (pos, q)
+    }
 
-        let mut pos = Vec::with_capacity(n_std + 3 * n_wat);
-        let mut q = Vec::with_capacity(pos.capacity());
+    /// Fill reusable PME packing buffers without allocating once capacity holds
+    /// `atoms.len() + 3 * water.len()`. Order is non-solvent atoms, then each
+    /// water's M/H0/H1 sites; positions are wrapped to `[0,L)` per axis.
+    fn pack_pme_pos_q_into(
+        atoms: &[AtomDynamics],
+        water: &[WaterMolOpc],
+        cell: &SimBox,
+        pos: &mut Vec<Vec3>,
+        q: &mut Vec<f32>,
+    ) {
+        let cap = atoms.len() + 3 * water.len();
+        pos.clear();
+        q.clear();
+        if pos.capacity() < cap {
+            pos.reserve(cap);
+        }
+        if q.capacity() < cap {
+            q.reserve(cap);
+        }
 
         // Non-solvent atoms.
-        for a in &self.atoms {
-            pos.push(self.cell.wrap(a.posit)); // [0,L) per axis
+        for a in atoms {
+            pos.push(cell.wrap(a.posit)); // [0,L) per axis
             q.push(a.partial_charge); // already scaled to Amber units
         }
 
         // Water sites. We omit O, as it has no charge.
-        for w in &self.water {
-            pos.push(self.cell.wrap(w.m.posit));
+        for w in water {
+            pos.push(cell.wrap(w.m.posit));
             q.push(w.m.partial_charge);
 
-            pos.push(self.cell.wrap(w.h0.posit));
+            pos.push(cell.wrap(w.h0.posit));
             q.push(w.h0.partial_charge);
 
-            pos.push(self.cell.wrap(w.h1.posit));
+            pos.push(cell.wrap(w.h1.posit));
             q.push(w.h1.partial_charge);
         }
-
-        (pos, q)
     }
 
     /// Apply PME reciprocal forces to atoms and water sites. In the same order as pack_pme_pos_q.

@@ -21,6 +21,7 @@ pub mod metrics;
 pub mod mutate;
 pub mod pocket;
 pub mod pool;
+pub mod profiler;
 pub mod progress;
 pub mod rna;
 pub mod structure;
@@ -61,6 +62,9 @@ pub use forcefield::{
 pub use forcefield::{PairBatch16, PairResult16};
 pub use metrics::{Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions, MetricsResult, read_metrics};
 pub use mutate::{Mutation, apply_mutations, validate_sequence};
+pub use profiler::{
+    MdProfilerArgs, MdProfilerReport, StepClassSummary, run_md_profiler, run_md_profiler_engine,
+};
 pub use pocket::{
     AdvancedPocketFeatures, GridStatus, NativePocket, PocketDelta, analyze_pocket_trajectory,
     calculate_advanced_features, calculate_engine_pockets, calculate_pocket_delta,

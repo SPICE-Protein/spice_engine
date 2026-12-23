@@ -56,6 +56,7 @@ pub struct RefinedPpiPose {
     /// Local interface reorganization proxy from soft-to-hard refinement.
     pub interface_reorg_proxy: f64,
     pub is_uniform_fallback: bool,
+    pub is_isolated_basin: bool,
     pub provenance_id: usize,
 }
 
@@ -825,6 +826,7 @@ pub fn refine_and_score(
         rank_score: vina_inter,
         interface_reorg_proxy: 0.0,
         is_uniform_fallback: false,
+        is_isolated_basin: false,
         provenance_id: usize::MAX,
     }
 }
@@ -1252,6 +1254,7 @@ pub fn refine_and_score_surface_chem(
         rank_score: vina_inter,
         interface_reorg_proxy: 0.0,
         is_uniform_fallback: false,
+        is_isolated_basin: false,
         provenance_id: usize::MAX,
     }
 }

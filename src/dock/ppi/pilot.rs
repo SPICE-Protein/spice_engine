@@ -133,8 +133,11 @@ mod tests {
                 translation: [0.0; 3],
                 fft_score: score,
                 is_uniform_fallback: false,
+                is_isolated_basin: false,
+                provenance_id: 0,
             },
             alternate_uniform: None,
+            is_isolated_basin: false,
         }
     }
 

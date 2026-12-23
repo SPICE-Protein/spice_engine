@@ -93,13 +93,16 @@ fn run_headless(cli: &Cli) -> Result<(), String> {
     });
 
     let mut state = init_worker_state_from_cli(cli, &tx);
-    if let Some(ref script_path) = cli.script {
-        state.handle_secs_file(script_path, &tx);
-    }
+    // `--cmd` first (e.g. `open file.cif`), then `--script` (same order as
+    // the TUI startup path), so scripts can rely on a structure loaded by
+    // the command line.
     if let Some(ref cmd_str) = cli.cmd {
         for sub in split_semicolons(cmd_str) {
             state.handle_line(&sub, &tx);
         }
+    }
+    if let Some(ref script_path) = cli.script {
+        state.handle_secs_file(script_path, &tx);
     }
     drop(tx);
     let _ = printer.join();
@@ -117,6 +120,17 @@ fn run_repl(cli: &Cli) -> Result<(), String> {
     });
 
     let mut state = init_worker_state_from_cli(cli, &tx);
+    // Same startup order as the TUI and headless paths: `--cmd` first, then
+    // `--script`, so interactive mode sees a structure opened from the CLI.
+    if let Some(ref cmd_str) = cli.cmd {
+        for sub in split_semicolons(cmd_str) {
+            if state.handle_line(&sub, &tx) {
+                drop(tx);
+                let _ = printer.join();
+                return Ok(());
+            }
+        }
+    }
     if let Some(ref script_path) = cli.script {
         if state.handle_secs_file(script_path, &tx) {
             drop(tx);

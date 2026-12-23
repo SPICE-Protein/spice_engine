@@ -7,6 +7,7 @@ use crate::metrics::{Metric, MetricsData};
 
 use super::alchemical::{execute_boresch, execute_fep};
 use super::dock::{execute_dock, execute_dock_ppi};
+use super::{CallbackAction, RuntimeEvent, parse_condition, ErrorPolicy, CheckpointPolicy};
 use super::parse::{
     METRIC_CATALOG, expand_vars, metric_canonical_name, parse_command, split_semicolons,
 };
@@ -45,11 +46,54 @@ impl CommandSession {
             script_request: None,
             load_state_request: None,
             dock_poses: None,
+            profiler_report: None,
+            analyzer_result: None,
         }
     }
 
-    /// Execute a parsed `EngineCommand` against `engine`.
+    /// Execute a parsed `EngineCommand` against `engine`, including lifecycle callbacks.
     pub fn execute(
+        &mut self,
+        engine: &mut SpiceEngine,
+        cmd: &EngineCommand,
+    ) -> Result<CommandReport, String> {
+        self.workflow.commands_seen = self.workflow.commands_seen.saturating_add(1);
+        if self.workflow.commands_seen > self.workflow.max_commands {
+            return Err(format!("workflow command limit {} exceeded", self.workflow.max_commands));
+        }
+        let command = format!("{cmd:?}");
+        match self.callbacks.dispatch(&RuntimeEvent::BeforeCommand { command: command.clone() }, engine) {
+            CallbackAction::Continue => {}
+            CallbackAction::Stop(reason) => return Err(format!("callback stopped command: {reason}")),
+            CallbackAction::Error(error) => return Err(error),
+        }
+        let result = self.execute_inner(engine, cmd);
+        let success = result.is_ok();
+        if !success && self.workflow.checkpoint_policy == CheckpointPolicy::OnError {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = self.workflow.checkpoint_path.clone() {
+                let _ = crate::checkpoint::save_checkpoint(&path, engine, Some(self));
+                let _ = self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path }, engine);
+            }
+        }
+        if let CheckpointPolicy::Every(interval) = self.workflow.checkpoint_policy {
+            if interval > 0 && self.workflow.commands_seen % interval == 0 {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(path) = self.workflow.checkpoint_path.clone() {
+                    crate::checkpoint::save_checkpoint(&path, engine, Some(self))?;
+                    let _ = self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path }, engine);
+                }
+            }
+        }
+        match self.callbacks.dispatch(&RuntimeEvent::AfterCommand { command, success }, engine) {
+            CallbackAction::Continue => {}
+            CallbackAction::Stop(reason) => return Err(format!("callback stopped after command: {reason}")),
+            CallbackAction::Error(error) => return Err(error),
+        }
+        result
+    }
+
+    fn execute_inner(
         &mut self,
         engine: &mut SpiceEngine,
         cmd: &EngineCommand,
@@ -91,12 +135,44 @@ impl CommandSession {
                     )],
                 ))
             }
+            EngineCommand::Repeat { count, command } => {
+                let mut logs = vec![format!("repeating {count} time(s): {command}")];
+                let mut total_steps = 0usize;
+                let mut last = self.report_with_logs(engine, Vec::new());
+                for i in 0..*count {
+                    let report = self.execute_line(engine, command)
+                        .map_err(|e| format!("repeat iteration {}: {e}", i + 1))?;
+                    total_steps += report.steps_executed;
+                    logs.extend(report.logs.clone());
+                    last = report;
+                    if last.should_quit {
+                        break;
+                    }
+                }
+                last.logs = logs;
+                last.steps_executed = total_steps;
+                Ok(last)
+            }
             EngineCommand::Run { steps: Some(n) } | EngineCommand::Step { count: n } => {
                 let mut executed = 0usize;
                 let mut crash_msg = None;
                 for _ in 0..*n {
+                    let next_step = engine.state.step_count + 1;
+                    match self.callbacks.dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine) {
+                        CallbackAction::Continue => {}
+                        CallbackAction::Stop(reason) => {
+                            crash_msg = Some(format!("callback stopped run: {reason}"));
+                            break;
+                        }
+                        CallbackAction::Error(error) => return Err(error),
+                    }
                     let sr = engine.step(None);
                     executed += 1;
+                    match self.callbacks.dispatch(&RuntimeEvent::AfterStep { step: sr.step_count, crashed: sr.crashed }, engine) {
+                        CallbackAction::Continue => {}
+                        CallbackAction::Stop(reason) => { crash_msg = Some(format!("callback stopped run: {reason}")); break; }
+                        CallbackAction::Error(error) => return Err(error),
+                    }
                     if sr.crashed {
                         crash_msg = sr.crash_reason.or_else(|| Some("crashed".into()));
                         break;
@@ -301,6 +377,49 @@ impl CommandSession {
                 r.metrics = Some(data);
                 Ok(r)
             }
+            EngineCommand::Profiler(args) => execute_profiler(self, engine, args),
+            EngineCommand::Analyze { name, selection, arguments } => {
+                let pairs: Vec<(&str, &str)> = arguments.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                let result = self.analyzers.run(engine, name, selection.as_deref(), &pairs)?;
+                let mut logs = vec![format!("analyzer {}:", result.analyzer)];
+                for (key, value) in &result.values {
+                    logs.push(format!("  {key} = {value:?}"));
+                }
+                let mut report = self.report_with_logs(engine, logs);
+                report.analyzer_result = Some(result);
+                Ok(report)
+            }
+            EngineCommand::Select { expression } => {
+                let selection = super::resolve_selection(engine, expression)?;
+                Ok(self.report_with_logs(engine, vec![format!("selection '{}' matched {} atom(s)", selection.expression, selection.len())]))
+            }
+            EngineCommand::If { condition, command } => {
+                let cond = parse_condition(condition)?;
+                if cond.evaluate(&self.vars) {
+                    self.execute_line(engine, command)
+                } else {
+                    Ok(self.report_with_logs(engine, vec![format!("condition '{condition}' was false")]))
+                }
+            }
+            EngineCommand::Workflow { action, value } => {
+                match action.as_str() {
+                    "stop" => self.workflow.error_policy = ErrorPolicy::Stop,
+                    "continue" => self.workflow.error_policy = ErrorPolicy::Continue,
+                    "limit" => self.workflow.max_commands = value.as_deref().ok_or("workflow limit requires a value")?.parse().map_err(|_| "workflow limit must be an integer")?,
+                    "checkpoint" => {
+                        let raw = value.as_deref().unwrap_or("never");
+                        let lower = raw.to_ascii_lowercase();
+                        self.workflow.checkpoint_policy = match lower.as_str() {
+                            "never" | "off" => CheckpointPolicy::Never,
+                            "error" | "on_error" => CheckpointPolicy::OnError,
+                            _ => CheckpointPolicy::Every(raw.parse().map_err(|_| "checkpoint expects never, error, or a positive step count")?),
+                        };
+                        self.workflow.checkpoint_path = Some("spice-engine-workflow.ckpt".into());
+                    }
+                    other => return Err(format!("unknown workflow action '{other}' (stop | continue | limit | checkpoint)")),
+                }
+                Ok(self.report_with_logs(engine, vec![format!("workflow {action} {}", value.as_deref().unwrap_or(""))]))
+            }
             EngineCommand::Dock(args) => execute_dock(self, engine, args),
             EngineCommand::DockPpi(args) => execute_dock_ppi(self, engine, args),
             EngineCommand::Fep(args) => {
@@ -411,6 +530,11 @@ impl CommandSession {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     crate::checkpoint::save_checkpoint(path, engine, Some(self))?;
+                    match self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path: path.clone() }, engine) {
+                        CallbackAction::Continue => {}
+                        CallbackAction::Stop(reason) => return Err(format!("checkpoint callback stopped: {reason}")),
+                        CallbackAction::Error(error) => return Err(error),
+                    }
                     Ok(self.report_with_logs(
                         engine,
                         vec![format!(
@@ -495,8 +619,45 @@ impl CommandSession {
         line: &str,
     ) -> Result<CommandReport, String> {
         let expanded = expand_vars(line, &self.vars);
-        let cmd = parse_command(&expanded)?;
+        let (verb, raw_args) = super::parse_extension_tokens(&expanded)?;
+        if self.schema.find(&verb).is_some() {
+            self.schema.validate_arguments(&verb, &raw_args)?;
+        }
+        let cmd = match parse_command(&expanded) {
+            Ok(cmd) => cmd,
+            Err(builtin_error) => {
+                let handler = self.schema.handler(&verb).ok_or(builtin_error)?;
+                let handler = handler.clone();
+                return self.execute_registered(engine, &expanded, &raw_args, handler);
+            }
+        };
         self.execute(engine, &cmd)
+    }
+
+    fn execute_registered(
+        &mut self,
+        engine: &mut SpiceEngine,
+        command: &str,
+        arguments: &[String],
+        handler: std::sync::Arc<dyn super::CommandHandler>,
+    ) -> Result<CommandReport, String> {
+        self.workflow.commands_seen = self.workflow.commands_seen.saturating_add(1);
+        if self.workflow.commands_seen > self.workflow.max_commands {
+            return Err(format!("workflow command limit {} exceeded", self.workflow.max_commands));
+        }
+        match self.callbacks.dispatch(&RuntimeEvent::BeforeCommand { command: command.to_string() }, engine) {
+            CallbackAction::Continue => {}
+            CallbackAction::Stop(reason) => return Err(format!("callback stopped command: {reason}")),
+            CallbackAction::Error(error) => return Err(error),
+        }
+        let result = handler.execute(engine, self, arguments);
+        let success = result.is_ok();
+        match self.callbacks.dispatch(&RuntimeEvent::AfterCommand { command: command.to_string(), success }, engine) {
+            CallbackAction::Continue => {}
+            CallbackAction::Stop(reason) => return Err(format!("callback stopped after command: {reason}")),
+            CallbackAction::Error(error) => return Err(error),
+        }
+        result
     }
 
     /// Parse and execute a `.secs` script string (expanding `$var` / `${var}` per line).
@@ -510,14 +671,27 @@ impl CommandSession {
             let line_no = idx + 1;
             for part in split_semicolons(raw_line) {
                 let expanded = expand_vars(&part, &self.vars);
-                let cmd = parse_command(&expanded).map_err(|e| format!("line {line_no}: {e}"))?;
-                let r = self
-                    .execute(engine, &cmd)
-                    .map_err(|e| format!("line {line_no}: {e}"))?;
-                let quit = r.should_quit;
-                reports.push(r);
-                if quit {
-                    return Ok(reports);
+                let _cmd = match parse_command(&expanded) {
+                    Ok(cmd) => cmd,
+                    Err(error) if self.workflow.error_policy == ErrorPolicy::Continue => {
+                        let _ = self.callbacks.dispatch(&RuntimeEvent::Error { message: format!("line {line_no}: {error}") }, engine);
+                        continue;
+                    }
+                    Err(error) => return Err(format!("line {line_no}: {error}")),
+                };
+                let result = self.execute_line(engine, &expanded);
+                match result {
+                    Ok(report) => {
+                        let quit = report.should_quit;
+                        reports.push(report);
+                        if quit { return Ok(reports); }
+                    }
+                    Err(error) if self.workflow.error_policy == ErrorPolicy::Continue => {
+                        let message = format!("line {line_no}: {error}");
+                        let _ = self.callbacks.dispatch(&RuntimeEvent::Error { message: message.clone() }, engine);
+                        reports.push(self.report_with_logs(engine, vec![format!("WARNING: {message}")]));
+                    }
+                    Err(error) => return Err(format!("line {line_no}: {error}")),
                 }
             }
         }
@@ -534,6 +708,34 @@ impl CommandSession {
         let text = std::fs::read_to_string(path.as_ref())
             .map_err(|e| format!("failed to read '{}': {e}", path.as_ref().display()))?;
         self.execute_secs(engine, &text)
+    }
+}
+
+
+fn execute_profiler(
+    session: &mut CommandSession,
+    engine: &mut SpiceEngine,
+    args: &crate::command::ProfilerArgs,
+) -> Result<CommandReport, String> {
+    match args.target.as_str() {
+        "md" => {
+            let report = crate::profiler::run_md_profiler(engine, &args.md);
+
+            // Pretty human-facing report (machine, host state, system params,
+            // usage, timing, phase chart, step classes, layout, sweeps). The
+            // machine-readable key=value lines stay available through
+            // `CommandReport.profiler.to_lines()` / `to_kv_lines()`.
+            let mut logs: Vec<String> = report.to_text().lines().map(String::from).collect();
+            if report.crashed.is_some() {
+                logs.push("WARNING: profiler stopped early because the simulation crashed".into());
+            }
+            let mut r = session.report_with_logs(engine, logs);
+            r.profiler_report = Some(report);
+            Ok(r)
+        }
+        other => Err(format!(
+            "unknown profiler '{other}' (available: md; ppi/pmi planned)"
+        )),
     }
 }
 
@@ -653,18 +855,59 @@ fn help_lines(topic: Option<&str>) -> Vec<String> {
             }
             return out;
         }
+        if t.eq_ignore_ascii_case("simulation") {
+            return vec![
+                "Simulation: run [N], repeat N <command>, step [N], pause, resume".into(),
+                "Controls: equilibrate, set temp|dt|gamma|pressure|integrator, reset velocities".into(),
+                "State: save state <file>, load state <file>, status, vars".into(),
+            ];
+        }
+        if t.eq_ignore_ascii_case("analysis") {
+            return vec![
+                "Analysis: plot, watch, measure, select, analyze, pockets, profiler md, help metrics".into(),
+                "Trajectory: traj on|off|flush|clear, save traj, save frame".into(),
+                "Common metrics: energy, temp, pressure, rg, rmsf, sasa, hbonds, pockets".into(),
+            ];
+        }
+        if t.eq_ignore_ascii_case("scripting") || t.eq_ignore_ascii_case("workflow") {
+            return vec![
+                "Scripts: let name value, $name expansion, script file.secs".into(),
+                "Control: if <condition> then <command>, repeat N <command>, workflow stop|continue|limit|checkpoint".into(),
+                "Selections: all | chain A | res 10-20 | name CA | backbone | sidechain, combined with and/or".into(),
+                "Batch: spice-engine --headless --script run.secs".into(),
+            ];
+        }
+        if t.eq_ignore_ascii_case("profiler") || t.eq_ignore_ascii_case("profile") {
+            return vec![
+                "Profiler: profiler md [steps=100] [warmup=10] [temp=310] [pme_cache=true]".into(),
+                "Sweeps:  profiler md sweep=skin|pme|all [structure=path.cif] [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>]".into(),
+                "Targets: md (available today); ppi / pmi profilers are planned and will reuse this command".into(),
+                "Output:  wall mean/p50/p95/p99 ms, engine phase split (bonded, nonbonded short, Ewald long, neighbors, integration, ...), per-step-class breakdown, pair-stream layout, virial finiteness".into(),
+                "Note:    profiler md runs warm-up + production steps on the current engine state (it advances the simulation).".into(),
+            ];
+        }
+        if t.eq_ignore_ascii_case("plugins") {
+            return vec![
+                "Plugin extension points: analysis, force, integrator, scorer, loader, exporter, command, workflow".into(),
+                "Current stable extension path: Rust registry traits and command/session callbacks".into(),
+                "See docs/plugins.md for the plugin boundary and ABI roadmap".into(),
+            ];
+        }
     }
     vec![
         "SPICE Engine Commands (.secs):".into(),
-        "  open <cif> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15]".into(),
+        "  select <expression> | analyze <name> [selection=<expression>] [key=value ...]".into(),
+        "  if <condition> then <command> | workflow <stop|continue|limit|checkpoint> [value]".into(),
+        "  open <pdb|cif> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15] [repair=auto]".into(),
         "  open_pdb <pdb_id> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15]".into(),
         "  equilibrate [ramp=300] [hold=100] [t_start=100] [gamma=10]".into(),
-        "  run [steps] | step [n] | pause | resume | reset [velocities|labels]".into(),
+        "  run [steps] | repeat <N> <command> | step [n] | pause | resume | reset [velocities|labels]".into(),
         "  set <temp|dt|gamma|pressure|integrator> <val> [solute=K]".into(),
         "  restraint <add i j r0 k | clear>".into(),
         "  plot <add|remove|clear|window|preset> <Metric...|N|thermo|structure|all5>".into(),
         "  watch <Metric...> | measure <Metric...>".into(),
         "  pockets [spacing=1.0] [top=5]".into(),
+        "  profiler md [steps=100] [warmup=10] [temp=310] [sweep=skin|pme|all] [structure=path.cif] [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>] [pme_cache=true]".into(),
         "  dock <lig.pdbqt|sdf|mol2> [pocket=1 | center=x,y,z] [size=20|x,y,z] [exhaustiveness=8] [poses=9] [scoring=vina|vinardo|ad4] [seed=0] [vdw_scale=1.0] [gnina=false] [flex=false] [ifd=false] [score_lua=script.lua] [dump=features.jsonl] [out=poses.cif|poses.pdb] [export=dir]".into(),
         "  dock_ppi <lig.cif> [chain=A] [rotations=70000] [clusters=50] [refine=60] [zoom=200] [active=1,2,3] [auto_route=true] [rec_anm_modes=0] [max_conformers=8] [rec_anm_rmsd=1.5] [lig_anm_modes=0] [lig_anm_rmsd=1.0] [adaptive_sampling=true] [score_lua=script.lua] [dump=features.jsonl] [out=ppi.cif] [export=dir]".into(),
         "  ppi_router <show | reset | set key=val ...>".into(),
@@ -674,7 +917,7 @@ fn help_lines(topic: Option<&str>) -> Vec<String> {
         "  save <traj|frame|state> <path> [format=dcd|xtc|trr|pdb] [water=false]".into(),
         "  load state <path.ckpt> | restore <path.ckpt>".into(),
         "  let <name> <value> | vars | status".into(),
-        "  script <path.secs> | help [metrics] | quit".into(),
+        "  script <path.secs> | help [metrics|simulation|analysis|scripting|plugins|profiler] | quit".into(),
     ]
 }
 

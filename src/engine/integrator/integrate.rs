@@ -104,7 +104,8 @@ impl MdState {
         self.last_step_pme = false;
         let mut start = Mono::now(); // Re-used for different items
 
-        let log_time = self.step_count.is_multiple_of(COMPUTATION_TIME_RATIO);
+        let log_time = self.cfg.overrides.dense_phase_timing
+            || self.step_count.is_multiple_of(COMPUTATION_TIME_RATIO);
 
         let dt_half = 0.5 * dt;
 

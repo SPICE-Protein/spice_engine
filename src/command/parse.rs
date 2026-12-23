@@ -5,7 +5,7 @@ use crate::metrics::Metric;
 
 use super::{
     BoreschAction, DockArgs, DockPpiArgs, EngineCommand, EquilArgs, FepArgs, OpenArgs, PlotAction,
-    PocketsArgs, PpiRouterAction, TrajOnArgs,
+    PocketsArgs, PpiRouterAction, ProfilerArgs, TrajOnArgs,
 };
 
 pub(super) const METRIC_CATALOG: &[(Metric, &str, &[&str])] = &[
@@ -355,6 +355,165 @@ fn parse_metrics_list(tokens: &[String]) -> Result<Vec<Metric>, String> {
     Ok(out)
 }
 
+fn parse_float_list(v: &str, what: &str) -> Result<Vec<f32>, String> {
+    let mut out = Vec::new();
+    for part in v.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        out.push(
+            p.parse::<f32>()
+                .map_err(|_| format!("bad {what} value '{p}'"))?,
+        );
+    }
+    if out.is_empty() {
+        return Err(format!("{what} list is empty"));
+    }
+    Ok(out)
+}
+
+fn parse_pme_points(v: &str) -> Result<Vec<(f32, f32)>, String> {
+    let mut out = Vec::new();
+    for part in v.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let (spacing, alpha) = p
+            .split_once(':')
+            .or_else(|| p.split_once('/'))
+            .or_else(|| p.split_once('@'))
+            .ok_or_else(|| format!("pme point '{p}' must be spacing:alpha"))?;
+        let spacing: f32 = spacing
+            .parse()
+            .map_err(|_| format!("bad pme spacing '{spacing}'"))?;
+        let alpha: f32 = alpha
+            .parse()
+            .map_err(|_| format!("bad pme alpha '{alpha}'"))?;
+        out.push((spacing, alpha));
+    }
+    if out.is_empty() {
+        return Err("pme list is empty".into());
+    }
+    Ok(out)
+}
+
+/// `profiler <md|...> [key=value ...]` — target first, options after.
+/// `profiler md` with no options uses the defaults of `tests/benchmark_md.rs`
+/// (100 measured steps, 10 warm-up steps, 310 K, no sweeps).
+fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
+    let usage = "usage: profiler <md> [steps=100] [warmup=10] [temp=310] [sweep=none|skin|pme|all] [structure=path.cif] [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>] [pme_cache=false]";
+    let mut out = ProfilerArgs::default();
+    let mut target_set = false;
+    for tok in args {
+        if let Some((k, v)) = split_kv(tok) {
+            if !target_set {
+                return Err(format!("profiler expects a target name before options; {usage}"));
+            }
+            match k.to_ascii_lowercase().as_str() {
+                "steps" | "n" | "prod" => {
+                    out.md.steps = v
+                        .parse()
+                        .map_err(|_| format!("bad steps '{v}'"))?;
+                    if out.md.steps == 0 {
+                        return Err("profiler md steps must be > 0".into());
+                    }
+                }
+                "warmup" | "warm_up" | "warm" => {
+                    out.md.warmup = v
+                        .parse()
+                        .map_err(|_| format!("bad warmup '{v}'"))?;
+                }
+                "temp" | "temp_k" | "t" => {
+                    out.md.temp_k = v.parse().map_err(|_| format!("bad temp '{v}'"))?;
+                }
+                "sweep" | "sweeps" => {
+                    let sweep = v.to_ascii_lowercase();
+                    match sweep.as_str() {
+                        "none" | "off" | "false" => {
+                            out.md.no_sweep = true;
+                            out.md.skin.clear();
+                            out.md.pme.clear();
+                        }
+                        "skin" => {
+                            out.md.no_sweep = false;
+                            out.md.skin = vec![1.0, 2.0, 3.0, 4.0];
+                            out.md.pme.clear();
+                        }
+                        "pme" => {
+                            out.md.no_sweep = false;
+                            out.md.pme = vec![(1.25, 0.22), (1.0, 0.26), (0.8, 0.30)];
+                            out.md.skin.clear();
+                        }
+                        "all" | "both" | "on" | "true" => {
+                            out.md.no_sweep = false;
+                            out.md.skin = vec![1.0, 2.0, 3.0, 4.0];
+                            out.md.pme = vec![(1.25, 0.22), (1.0, 0.26), (0.8, 0.30)];
+                        }
+                        "full" | "default" => {
+                            out.md.no_sweep = false;
+                            out.md.skin = vec![1.0, 2.0, 3.0, 4.0];
+                            out.md.pme = vec![(1.25, 0.22), (1.0, 0.26), (0.8, 0.30)];
+                        }
+                        other => {
+                            return Err(format!(
+                                "unknown sweep '{other}' (none | skin | pme | all | full)"
+                            ));
+                        }
+                    }
+                }
+                "structure" | "cif" | "input" => {
+                    out.md.structure = Some(v.to_string());
+                }
+                "skin" | "skins" | "skins_a" => {
+                    out.md.skin = parse_float_list(v, "skin")?;
+                    out.md.no_sweep = false;
+                }
+                "pme" | "pme_points" => {
+                    out.md.pme = parse_pme_points(v)?;
+                    out.md.no_sweep = false;
+                }
+                "sweep_steps" | "sweep_n" => {
+                    let n: usize = v
+                        .parse()
+                        .map_err(|_| format!("bad sweep_steps '{v}'"))?;
+                    if n == 0 {
+                        return Err("profiler md sweep_steps must be > 0".into());
+                    }
+                    out.md.sweep_steps = Some(n);
+                }
+                "pme_cache" | "pme_cache_check" => {
+                    out.md.pme_cache = parse_bool(v)?;
+                }
+                "quiet" => {
+                    out.md.quiet = parse_bool(v)?;
+                }
+                other => return Err(format!("unknown profiler md option '{other}'")),
+            }
+        } else if !target_set {
+            let t = tok.to_ascii_lowercase();
+            match t.as_str() {
+                "md" => {
+                    out.target = "md".to_string();
+                    target_set = true;
+                }
+                other => {
+                    return Err(format!(
+                        "unknown profiler '{other}' (available: md; ppi/pmi planned)"
+                    ));
+                }
+            }
+        } else {
+            return Err(format!("unexpected profiler argument '{tok}'; {usage}"));
+        }
+    }
+    if !target_set {
+        return Err(format!("profiler requires a target: md; {usage}"));
+    }
+    Ok(EngineCommand::Profiler(out))
+}
+
 fn parse_open_args(args: &[String], usage: &str, cmd_name: &str) -> Result<OpenArgs, String> {
     if args.is_empty() {
         return Err(usage.to_string());
@@ -384,6 +543,13 @@ fn parse_open_args(args: &[String], usage: &str, cmd_name: &str) -> Result<OpenA
                     out.tolerance = v.parse().map_err(|_| format!("bad tolerance '{v}'"))?
                 }
                 "strict" | "strict_incomplete" => out.strict_incomplete = parse_bool(v)?,
+                "repair" | "repair_sidechains" | "repair_missing_sidechains" => {
+                    out.repair_missing_sidechains = match v.to_ascii_lowercase().as_str() {
+                        "auto" | "true" | "yes" | "on" => true,
+                        "none" | "false" | "no" | "off" => false,
+                        _ => return Err(format!("bad repair mode '{v}' (use auto or none)")),
+                    }
+                }
                 other => return Err(format!("unknown {cmd_name} option '{other}'")),
             }
         } else if !got_path {
@@ -419,6 +585,15 @@ fn parse_vec3_f64(v: &str, name: &str) -> Result<[f64; 3], String> {
     Ok([x, y, z])
 }
 
+/// Tokenize an extension command using the same quoting and comment rules as built-ins.
+pub fn parse_extension_tokens(line: &str) -> Result<(String, Vec<String>), String> {
+    let tokens = tokenize(line)?;
+    let Some((verb, args)) = tokens.split_first() else {
+        return Err("empty command".into());
+    };
+    Ok((verb.to_ascii_lowercase(), args.to_vec()))
+}
+
 /// Parse a single SPICE Engine Command line.
 pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
     let tokens = tokenize(line)?;
@@ -431,7 +606,7 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
     match verb.as_str() {
         "open" => Ok(EngineCommand::Open(parse_open_args(
             args,
-            "usage: open <path.cif> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15]",
+            "usage: open <path.pdb|path.cif> [ph=7.0] [temp=310] [pressure=0] [ionic=0.15] [repair=auto]",
             "open",
         )?)),
 
@@ -467,6 +642,22 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 }
             }
             Ok(EngineCommand::Equilibrate(out))
+        }
+
+        "repeat" | "loop" => {
+            if args.len() < 2 {
+                return Err("usage: repeat <count> <command>".into());
+            }
+            let count = args[0]
+                .parse()
+                .map_err(|_| format!("repeat expects integer count, got '{}'", args[0]))?;
+            if count == 0 {
+                return Err("repeat count must be greater than zero".into());
+            }
+            Ok(EngineCommand::Repeat {
+                count,
+                command: args[1..].join(" "),
+            })
         }
 
         "run" => {
@@ -644,6 +835,46 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
                 }
             }
             Ok(EngineCommand::Pockets(out))
+        }
+
+        "profiler" | "profile" => parse_profiler_args(args),
+
+        "analyze" => {
+            let name = args.first().ok_or("usage: analyze <name> [selection=...] [key=value ...]")?.clone();
+            let mut selection = None;
+            let mut arguments = Vec::new();
+            for tok in &args[1..] {
+                let (key, value) = split_kv(tok).ok_or_else(|| format!("analyze expects key=value, got '{tok}'"))?;
+                if key.eq_ignore_ascii_case("selection") || key.eq_ignore_ascii_case("select") {
+                    selection = Some(value.to_string());
+                } else {
+                    arguments.push((key.to_string(), value.to_string()));
+                }
+            }
+            Ok(EngineCommand::Analyze { name, selection, arguments })
+        }
+
+        "select" => Ok(EngineCommand::Select {
+            expression: args.join(" "),
+        }),
+
+        "if" => {
+            let then_at = args.iter().position(|arg| arg.eq_ignore_ascii_case("then"))
+                .ok_or("usage: if <condition> then <command>")?;
+            if then_at == 0 || then_at + 1 >= args.len() {
+                return Err("usage: if <condition> then <command>".into());
+            }
+            Ok(EngineCommand::If {
+                condition: args[..then_at].join(" "),
+                command: args[then_at + 1..].join(" "),
+            })
+        }
+
+        "workflow" => {
+            let action = args.first().ok_or("usage: workflow <continue|stop|checkpoint|limit> [value]")?.to_ascii_lowercase();
+            let value = args.get(1).cloned();
+            if args.len() > 2 { return Err("usage: workflow <continue|stop|checkpoint|limit> [value]".into()); }
+            Ok(EngineCommand::Workflow { action, value })
         }
 
         "dock" => {
@@ -1200,48 +1431,19 @@ pub fn parse_secs(script: &str) -> Result<Vec<(usize, EngineCommand)>, String> {
 /// Autocomplete helper for TUI / Web / GUI command bars.
 /// Returns candidate completions for the token currently being typed.
 pub fn complete_command(prefix: &str) -> Vec<String> {
+    let schema = super::builtin_command_schema();
     let trimmed_start = prefix.trim_start();
     let ends_with_space = prefix.ends_with(char::is_whitespace);
     let parts: Vec<&str> = trimmed_start.split_whitespace().collect();
 
-    let verbs = [
-        "open",
-        "open_pdb",
-        "equilibrate",
-        "run",
-        "step",
-        "pause",
-        "resume",
-        "reset",
-        "set",
-        "restraint",
-        "plot",
-        "watch",
-        "measure",
-        "pockets",
-        "dock",
-        "dock_ppi",
-        "ppi_router",
-        "fep",
-        "boresch",
-        "traj",
-        "save",
-        "load",
-        "restore",
-        "let",
-        "vars",
-        "status",
-        "script",
-        "help",
-        "quit",
-    ];
+    let verbs = schema.verbs();
 
     if parts.is_empty() || (parts.len() == 1 && !ends_with_space) {
         let p = parts.first().copied().unwrap_or("").to_ascii_lowercase();
         return verbs
             .iter()
-            .filter(|v| v.starts_with(&p))
-            .map(|v| (*v).to_string())
+            .filter(|v| v.to_ascii_lowercase().starts_with(&p))
+            .cloned()
             .collect();
     }
 
@@ -1263,6 +1465,7 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             "relax=",
             "tolerance=",
             "strict=false",
+            "repair=auto",
         ]
         .iter()
         .map(|s| (*s).to_string())
@@ -1365,6 +1568,28 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
             .iter()
             .map(|s| (*s).to_string())
             .collect(),
+        "profiler" | "profile"
+            if (parts.len() == 1 && ends_with_space) || (parts.len() == 2 && !ends_with_space) =>
+        {
+            ["md"].iter().map(|s| (*s).to_string()).collect()
+        }
+        "profiler" | "profile" => [
+            "steps=",
+            "warmup=",
+            "temp=",
+            "sweep=none",
+            "sweep=skin",
+            "sweep=pme",
+            "sweep=all",
+            "structure=",
+            "skin=",
+            "pme=",
+            "sweep_steps=",
+            "pme_cache=true",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect(),
         "dock" => [
             "pocket=",
             "center=",
@@ -1446,6 +1671,9 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect(),
+        "help" => ["metrics", "simulation", "analysis", "scripting", "plugins", "profiler"]
+            .iter().map(|s| (*s).to_string()).collect(),
+        "repeat" | "loop" => Vec::new(),
         "boresch" => [
             "auto", "set", "status", "clear", "mol=", "kr=", "kang=", "lambda=", "temp=",
         ]
@@ -1466,8 +1694,95 @@ mod tests {
     use super::*;
     use crate::TrajectoryFormat;
     use crate::command::{
-        DockArgs, DockPpiArgs, EngineCommand, PlotAction, PocketsArgs, TrajOnArgs,
+        DockArgs, DockPpiArgs, EngineCommand, PlotAction, PocketsArgs, ProfilerArgs, TrajOnArgs,
     };
+
+    #[test]
+    fn parses_open_repair_modes() {
+        let EngineCommand::Open(auto) = parse_command("open model.pdb repair=auto").unwrap() else {
+            panic!("expected open");
+        };
+        assert!(auto.repair_missing_sidechains);
+        let EngineCommand::Open(none) = parse_command("open model.cif repair=none").unwrap() else {
+            panic!("expected open");
+        };
+        assert!(!none.repair_missing_sidechains);
+        assert!(parse_command("open model.pdb repair=bad").is_err());
+    }
+
+    #[test]
+    fn parses_profiler_md_command() {
+        assert_eq!(
+            parse_command("profiler md").unwrap(),
+            EngineCommand::Profiler(ProfilerArgs::default())
+        );
+        // `profile` is accepted as an alias.
+        assert_eq!(
+            parse_command("profile md steps=5").unwrap(),
+            EngineCommand::Profiler(ProfilerArgs {
+                md: crate::profiler::MdProfilerArgs {
+                    steps: 5,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        );
+        let EngineCommand::Profiler(args) =
+            parse_command(
+                "profiler md steps=200 warmup=5 temp=300 sweep=all structure=model.cif skin=1.5,3 pme=1.0:0.26,0.8:0.30 sweep_steps=7 pme_cache=true",
+            )
+            .unwrap()
+        else {
+            panic!("expected profiler");
+        };
+        assert_eq!(args.target, "md");
+        assert_eq!(args.md.steps, 200);
+        assert_eq!(args.md.warmup, 5);
+        assert_eq!(args.md.temp_k, 300.0);
+        assert!(!args.md.no_sweep);
+        assert_eq!(args.md.structure.as_deref(), Some("model.cif"));
+        assert_eq!(args.md.skin, vec![1.5, 3.0]);
+        assert_eq!(args.md.pme, vec![(1.0, 0.26), (0.8, 0.30)]);
+        assert_eq!(args.md.sweep_steps, Some(7));
+        assert!(args.md.pme_cache);
+
+        // `sweep=skin` clears the PME points and vice versa; bare `sweep=all`
+        // keeps both default point sets.
+        let EngineCommand::Profiler(skin_only) =
+            parse_command("profiler md sweep=skin").unwrap()
+        else {
+            panic!("expected profiler");
+        };
+        assert!(!skin_only.md.no_sweep);
+        assert!(skin_only.md.pme.is_empty());
+        assert!(!skin_only.md.skin.is_empty());
+        let EngineCommand::Profiler(all) = parse_command("profiler md sweep=all").unwrap() else {
+            panic!("expected profiler");
+        };
+        assert!(!all.md.no_sweep);
+        assert!(!all.md.skin.is_empty());
+        assert!(!all.md.pme.is_empty());
+
+        assert!(parse_command("profiler").is_err());
+        assert_eq!(
+            parse_command("profiler md").unwrap(),
+            EngineCommand::Profiler(ProfilerArgs::default())
+        );
+        assert!(parse_command("profiler md steps=0").is_err());
+        assert!(parse_command("profiler md sweep=bogus").is_err());
+        assert!(parse_command("profiler md bogus=1").is_err());
+        assert!(parse_command("profiler md pme=1.0").is_err());
+        let err = parse_command("profiler ppi").unwrap_err();
+        assert!(err.contains("available: md"), "{err}");
+
+        let p = complete_command("pro");
+        assert!(p.contains(&"profiler".to_string()));
+        assert!(complete_command("profiler ").contains(&"md".to_string()));
+        let opts = complete_command("profiler md ");
+        assert!(opts.contains(&"steps=".to_string()));
+        assert!(opts.contains(&"sweep=all".to_string()));
+        assert!(complete_command("profiler md ste").contains(&"steps=".to_string()));
+    }
 
     #[test]
     fn parses_chimerax_style_commands_and_aliases() {
@@ -1522,6 +1837,7 @@ mod tests {
                 value: "500".into()
             }
         );
+        assert_eq!(parse_command("repeat 3 step 10").unwrap(), EngineCommand::Repeat { count: 3, command: "step 10".into() });
         assert_eq!(parse_command("vars").unwrap(), EngineCommand::Vars);
         assert_eq!(parse_command("status").unwrap(), EngineCommand::Status);
     }

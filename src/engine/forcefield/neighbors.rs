@@ -205,12 +205,11 @@ impl MdState {
         let water_posits = &self.neighbors_nb.build_water_posits;
         let is_static = &self.neighbors_nb.build_is_static;
 
-        self.neighbors_nb.std_std = build_neighbors(
+        self.neighbors_nb.std_std = build_neighbors_half(
             atom_posits,
             atom_posits,
             Some(is_static),
             &self.cell,
-            true,
             self.neighbors_nb.skin_sq_w_cutoff,
         );
 
@@ -223,12 +222,11 @@ impl MdState {
             self.neighbors_nb.skin_sq_w_cutoff,
         );
 
-        self.neighbors_nb.water_water = build_neighbors(
+        self.neighbors_nb.water_water = build_neighbors_half(
             water_posits,
             water_posits,
             None,
             &self.cell,
-            true,
             self.neighbors_nb.skin_sq_w_cutoff,
         );
         self.neighbors_nb
@@ -293,6 +291,54 @@ pub fn build_neighbors(
     is_static: Option<&[bool]>,
     cell: &SimBox,
     symmetric: bool,
+    skin_sq_w_cutoff: f32,
+) -> Vec<Vec<usize>> {
+    build_neighbors_impl(
+        posits_outer,
+        posits_inner,
+        is_static,
+        cell,
+        symmetric,
+        false,
+        skin_sq_w_cutoff,
+    )
+}
+
+/// Half-list variant for symmetric sets: emits each unordered pair once, in
+/// the lower-index row (`row i` contains only `j > i`). This is exactly the
+/// subset that pair construction consumes for std-std and water-water, so
+/// building it directly halves CSR rows, pair-generation scans, and water
+/// batch streaming work without changing pair order.
+pub(crate) fn build_neighbors_half(
+    posits_outer: &[Vec3],
+    posits_inner: &[Vec3],
+    is_static: Option<&[bool]>,
+    cell: &SimBox,
+    skin_sq_w_cutoff: f32,
+) -> Vec<Vec<usize>> {
+    assert_eq!(
+        posits_inner.len(),
+        posits_outer.len(),
+        "half-list requires identical sets"
+    );
+    build_neighbors_impl(
+        posits_outer,
+        posits_inner,
+        is_static,
+        cell,
+        true,
+        true,
+        skin_sq_w_cutoff,
+    )
+}
+
+fn build_neighbors_impl(
+    posits_outer: &[Vec3],
+    posits_inner: &[Vec3],
+    is_static: Option<&[bool]>,
+    cell: &SimBox,
+    symmetric: bool,
+    half_list: bool,
     skin_sq_w_cutoff: f32,
 ) -> Vec<Vec<usize>> {
     if is_static.is_some() && !symmetric {
@@ -375,7 +421,7 @@ pub fn build_neighbors(
                         let mut j = binhead[nb];
                         while j >= 0 {
                             let jj = j as usize;
-                            if jj != i_outer {
+                            if jj != i_outer && (!half_list || jj > i_outer) {
                                 // Skip static-static pairs; downstream also
                                 // skips the actual NB force between them.
                                 let mut st_st = false;

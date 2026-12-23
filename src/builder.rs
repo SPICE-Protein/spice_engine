@@ -46,6 +46,10 @@ pub struct BuildOptions {
     /// just the atoms present (warning) — physics is wrong for those residues,
     /// so only use this to explore.
     pub strict_incomplete_residues: bool,
+    /// Deterministically reconstruct missing heavy sidechain atoms when the
+    /// residue has a supported acyclic sidechain graph and backbone anchors.
+    /// Unsupported ring residues remain subject to strict validation.
+    pub repair_missing_sidechains: bool,
     /// Optional dynamic protonation map resolved from PROPKA/H++
     pub custom_protonation:
         Option<std::collections::HashMap<usize, na_seq::AminoAcidProtenationVariant>>,
@@ -93,6 +97,7 @@ impl Default for BuildOptions {
             equil: None,
             // Reject truncated residues by default (honest physics).
             strict_incomplete_residues: true,
+            repair_missing_sidechains: false,
             custom_protonation: None,
             cosolvents: Vec::new(),
             salts: Vec::new(),
@@ -140,6 +145,7 @@ pub fn build_system(
         opts.env.ph,
         opts.custom_protonation.as_ref(),
         opts.strict_incomplete_residues,
+        opts.repair_missing_sidechains,
         opts.env.redox_reducing,
     )
     .map_err(|e| e.to_string())?;
@@ -299,6 +305,7 @@ pub fn build_mutant_by_solvent_reuse(
         opts.env.ph,
         opts.custom_protonation.as_ref(),
         opts.strict_incomplete_residues,
+        opts.repair_missing_sidechains,
         opts.env.redox_reducing,
     )
     .map_err(|e| e.to_string())?;

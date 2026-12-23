@@ -84,11 +84,11 @@ impl StructureInput {
         self.atoms.push(a);
     }
 
-    /// Number of distinct residues, grouped by `res_seq`.
+    /// Number of distinct residues, grouped by chain and residue sequence.
     pub fn residue_count(&self) -> usize {
         let mut seen = std::collections::HashSet::new();
         for a in &self.atoms {
-            seen.insert(a.res_seq);
+            seen.insert((a.chain_id.as_str(), a.res_seq));
         }
         seen.len()
     }

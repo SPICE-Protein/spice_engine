@@ -218,10 +218,11 @@ use crate::engine::md_core::{
     params::FfParamSet,
     snapshot::Snapshot,
     solvent::{init::water_mols_from_template_in_region_avoiding, octanol::octanol_mols_from_gro},
-    util::{ComputationTime, ComputationTimeSums, build_adjacency_list},
+    util::{ComputationTimeSums, build_adjacency_list},
 };
 pub use crate::engine::md_core::{
     barostat::{BarostatCfg, PRESSURE_DEFAULT, TAU_PRESSURE_DEFAULT},
+    util::ComputationTime,
     solvent::octanol::make_octanol,
     thermostat::{LANGEVIN_GAMMA_DEFAULT, TAU_TEMP_DEFAULT},
 };
@@ -642,6 +643,10 @@ impl Default for SimBoxInit {
 /// for specific scenarios as well, e.g. if wishing to speed up computations for real-time use
 /// by removing long range forces. These are not standard MD config parameters.
 pub struct MdOverrides {
+    /// When true, the per-phase timers in `computation_time` accumulate on
+    /// every step instead of once every `COMPUTATION_TIME_RATIO` steps. Set by
+    /// the `profiler md` command so short profiled runs get real phase splits.
+    pub dense_phase_timing: bool,
     /// Skips the initial solvent relaxation, where a simulation is run until
     /// hydrogen bonds are established, and temperature is initialized.
     pub skip_water_relaxation: bool,
@@ -784,6 +789,17 @@ pub struct MdState {
     pub(crate) water_water_candidate_count: usize,
     pub(crate) water_water_scalar_tail_count: usize,
 
+    /// Reusable scratch for constraint solvers: pre-drift positions used by the
+    /// SHAKE/LINCS constraint virial. Length tracks `atoms.len()`.
+    pub(crate) unconstrained_pos: Vec<Vec3>,
+    /// Reusable SPME packing buffers (non-solvent atoms, then water M/H0/H1).
+    pub(crate) pme_pos_scratch: Vec<Vec3>,
+    pub(crate) pme_q_scratch: Vec<f32>,
+    /// Reusable neighbor-rebuild scratch: classified SIMD candidates and the
+    /// compact (tgt, src) stream fed to the cluster-pair index.
+    pub(crate) simd_candidates_scratch: Vec<NumericSimdPair>,
+    pub(crate) simd_candidates_chunk_counts: Vec<usize>,
+    pub(crate) cluster_pairs_scratch: Vec<(u32, u32)>,
     /// A cache. We don't run SPME every step; store the previous step's per-atom
     /// force values (Flattened; non-solvent, then solvent M, H0, H1), and apply them
     /// on the steps where we don't re-calculate. (Force, potential energy, virial energy)
@@ -1257,6 +1273,14 @@ impl MdState {
 
         result.setup_nonbonded_exclusion_scale_flags();
 
+        // Preallocate the hot-path scratch buffers once the final atom/water
+        // counts are known. Each is cleared/reused instead of reallocated per
+        // step or per neighbor rebuild.
+        let pme_particle_count = result.atoms.len() + 3 * result.water.len();
+        result.pme_pos_scratch = Vec::with_capacity(pme_particle_count);
+        result.pme_q_scratch = Vec::with_capacity(pme_particle_count);
+        result.unconstrained_pos = vec![Vec3::new_zero(); result.atoms.len()];
+
         result.build_all_neighbors(dev);
 
         // Initializes the FFT planner[s], among other things.
@@ -1571,7 +1595,8 @@ impl MdState {
         external_force: Option<&[Vec3]>,
     ) {
         let mut start = clock::Mono::now();
-        let log_time = self.step_count.is_multiple_of(COMPUTATION_TIME_RATIO);
+        let log_time = self.cfg.overrides.dense_phase_timing
+            || self.step_count.is_multiple_of(COMPUTATION_TIME_RATIO);
 
         if !self.cfg.overrides.bonded_disabled {
             self.apply_bonded_forces();

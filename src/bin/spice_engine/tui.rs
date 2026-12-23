@@ -38,7 +38,7 @@ impl App {
     fn new() -> Self {
         let mut logs = VecDeque::with_capacity(200);
         logs.push_back(
-            "SPICE Engine TUI ready. Type `open <file.cif>`, `open_pdb <id>`, or `help`, Tab to autocomplete.".into(),
+            "SPICE Engine TUI ready. Type `open <file.pdb|file.cif> [repair=auto]`, `open_pdb <id>`, or `help`, Tab to autocomplete.".into(),
         );
         Self {
             input: String::new(),
@@ -74,6 +74,44 @@ impl App {
             self.logs.pop_front();
         }
         self.logs.push_back(msg);
+    }
+
+    fn clear_logs(&mut self) {
+        self.logs.clear();
+        self.logs.push_back("Log cleared. Type `help` for commands.".into());
+    }
+
+    fn cursor_left(&mut self) {
+        if self.cursor > 0 {
+            self.cursor = self.input[..self.cursor]
+                .char_indices()
+                .last()
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+        }
+    }
+
+    fn cursor_right(&mut self) {
+        if self.cursor < self.input.len() {
+            self.cursor += self.input[self.cursor..]
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .unwrap_or(0);
+        }
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor > 0 {
+            let prev = self.input[..self.cursor]
+                .char_indices()
+                .last()
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.input.drain(prev..self.cursor);
+            self.cursor = prev;
+            self.completions.clear();
+        }
     }
 
     fn apply_snapshot(&mut self, snap: UiSnapshot) {
@@ -170,6 +208,14 @@ pub(super) fn run_tui_loop<W: io::Write>(
                     let _ = cmd_tx.send(WorkerCmd::Shutdown);
                     break;
                 }
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
+                    app.clear_logs();
+                    continue;
+                }
+                if key.code == KeyCode::F(1) {
+                    app.push_log("Keys: Enter execute · Tab complete · ↑/↓ history · Ctrl+L clear log · Ctrl+P run/pause · Ctrl+N step · Ctrl+C quit".into());
+                    continue;
+                }
                 match key.code {
                     KeyCode::Enter => {
                         let line = app.input.trim().to_string();
@@ -210,21 +256,9 @@ pub(super) fn run_tui_loop<W: io::Write>(
                             app.cursor = app.input.len();
                         }
                     }
-                    KeyCode::Left => {
-                        app.cursor = app.cursor.saturating_sub(1);
-                    }
-                    KeyCode::Right => {
-                        if app.cursor < app.input.len() {
-                            app.cursor += 1;
-                        }
-                    }
-                    KeyCode::Backspace => {
-                        if app.cursor > 0 && app.cursor <= app.input.len() {
-                            app.input.remove(app.cursor - 1);
-                            app.cursor -= 1;
-                            app.completions.clear();
-                        }
-                    }
+                    KeyCode::Left => app.cursor_left(),
+                    KeyCode::Right => app.cursor_right(),
+                    KeyCode::Backspace => app.backspace(),
                     KeyCode::Char(' ') if app.input.is_empty() => {
                         let _ = cmd_tx.send(WorkerCmd::TogglePause);
                     }
@@ -365,7 +399,7 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
     let header = Paragraph::new(header_line).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" Status [Space: Run/Pause · Ctrl+N: Step · Ctrl+C: Quit] "),
+            .title(" Status [Space Run/Pause · Ctrl+N Step · Ctrl+L Clear log · F1 Help · Ctrl+C Quit] "),
     );
     f.render_widget(header, outer[0]);
 
@@ -433,7 +467,7 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
             .collect::<Vec<_>>()
             .join("  ");
         cmd_lines.push(Line::from(Span::styled(
-            format!("completions: {preview}"),
+            format!("Tab completions: {preview}"),
             Style::default().fg(Color::DarkGray),
         )));
     }
@@ -449,7 +483,7 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
     let cmd_box = Paragraph::new(cmd_lines).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" SPICE Engine Command (Tab: complete · ↑/↓: history) "),
+            .title(" SPICE Engine Command (Enter execute · Tab complete · ↑/↓ history) "),
     );
     f.render_widget(cmd_box, outer[2]);
 
@@ -499,6 +533,7 @@ pub(super) fn draw_plot(f: &mut ratatui::Frame, area: ratatui::layout::Rect, app
             Line::from("  1. `open data/2LYZ.cif` or `open_pdb 2LYZ`"),
             Line::from("  2. `equilibrate` or `run` (or press Space)"),
             Line::from("  3. `plot add PotentialEnergyKcal Rg` or `plot preset thermo`"),
+            Line::from("  Profile the MD step: `profiler md` (see `help profiler`)"),
         ])
         .block(Block::default().borders(Borders::ALL).title(" Live Plot "));
         f.render_widget(msg, area);

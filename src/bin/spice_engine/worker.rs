@@ -4,7 +4,7 @@ use std::thread;
 
 use spice_engine::checkpoint::load_checkpoint;
 use spice_engine::command::{
-    CommandReport, CommandSession, OpenArgs, expand_vars, split_semicolons,
+    CallbackAction, CommandReport, CommandSession, OpenArgs, RuntimeEvent, expand_vars, split_semicolons,
 };
 use spice_engine::engine::SpiceEngine;
 use spice_engine::engine::md_core::params::FfParamSet;
@@ -323,13 +323,19 @@ impl WorkerState {
                 Ok(true)
             }
             EngineCommand::Help { topic } => {
+                let mut handled = false;
                 if let Some(ref mut eng) = self.engine {
                     if let Ok(rep) = self.session.execute(eng, &EngineCommand::Help { topic }) {
-                        return Ok(self.apply_report(rep, tx));
+                        let quit = self.apply_report(rep, tx);
+                        if quit {
+                            return Ok(true);
+                        }
+                        handled = true;
                     }
-                } else {
+                }
+                if !handled {
                     let _ = tx.send(WorkerMsg::Log(
-                        "Commands: open <cif> | open_pdb <pdb_id> | load state <ckpt> | save state <ckpt> | equilibrate | run [N] | step [N] | pause | resume | set <temp|dt|gamma|pressure|integrator> | let <k> <v> | vars | status | plot ... | watch ... | measure ... | pockets [spacing=1.0] | dock <lig> | traj ... | save ... | script <file.secs> | help [metrics] | quit".into(),
+                        "Commands: open <cif> | open_pdb <pdb_id> | load state <ckpt> | save state <ckpt> | equilibrate | run [N] | step [N] | pause | resume | set <temp|dt|gamma|pressure|integrator> | let <k> <v> | vars | status | plot ... | watch ... | measure ... | pockets [spacing=1.0] | profiler md [steps=100] [sweep=all] | dock <lig> | traj ... | save ... | script <file.secs> | help [metrics] | quit".into(),
                     ));
                 }
                 Ok(false)
@@ -387,6 +393,34 @@ impl WorkerState {
                         Err(())
                     }
                 }
+            }
+        }
+    }
+
+    fn step_with_callbacks(&mut self) -> Option<spice_engine::engine::StepResult> {
+        let engine = self.engine.as_mut()?;
+        let next_step = engine.state.step_count + 1;
+        match self.session.callbacks.dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine) {
+            CallbackAction::Continue => {}
+            CallbackAction::Stop(reason) => {
+                self.crashed = Some(format!("callback stopped run: {reason}"));
+                return None;
+            }
+            CallbackAction::Error(error) => {
+                self.crashed = Some(error);
+                return None;
+            }
+        }
+        let result = engine.step(None);
+        match self.session.callbacks.dispatch(&RuntimeEvent::AfterStep { step: result.step_count, crashed: result.crashed }, engine) {
+            CallbackAction::Continue => Some(result),
+            CallbackAction::Stop(reason) => {
+                self.crashed = Some(format!("callback stopped run: {reason}"));
+                Some(result)
+            }
+            CallbackAction::Error(error) => {
+                self.crashed = Some(error);
+                Some(result)
             }
         }
     }
@@ -514,8 +548,11 @@ pub(super) fn spawn_worker(
                         }
                     }
                     WorkerCmd::StepOnce => {
-                        if let Some(ref mut eng) = state.engine {
-                            let sr = eng.step(None);
+                        if state.engine.is_some() {
+                            let Some(sr) = state.step_with_callbacks() else {
+                                state.running = false;
+                                continue;
+                            };
                             if sr.crashed {
                                 state.running = false;
                                 state.crashed = sr.crash_reason.clone();
@@ -538,8 +575,11 @@ pub(super) fn spawn_worker(
                     WorkerCmd::Shutdown => break,
                 }
             } else if state.running {
-                if let Some(ref mut eng) = state.engine {
-                    let sr = eng.step(None);
+                if state.engine.is_some() {
+                    let Some(sr) = state.step_with_callbacks() else {
+                        state.running = false;
+                        continue;
+                    };
                     if sr.crashed {
                         state.running = false;
                         state.crashed = sr.crash_reason.clone();
@@ -548,7 +588,7 @@ pub(super) fn spawn_worker(
                             sr.crash_reason.as_deref().unwrap_or("unknown")
                         )));
                     }
-                    if sr.crashed || eng.state.step_count % 5 == 0 {
+                    if sr.crashed || state.engine.as_ref().is_some_and(|eng| eng.state.step_count % 5 == 0) {
                         let snap = make_snapshot(
                             state.engine.as_ref(),
                             &state.session,

@@ -77,6 +77,8 @@ The TUI has a status header, live plot, watch table, log panel, and command bar.
 | `Space` on an empty command bar | Toggle run/pause |
 | `Ctrl+P` | Toggle run/pause |
 | `Ctrl+N` | Execute one integration step |
+| `Ctrl+L` | Clear the log panel |
+| `F1` | Show keyboard help in the log panel |
 | `Esc` | Close completion suggestions |
 | `Ctrl+C` | Shut down the TUI |
 
@@ -110,13 +112,20 @@ save state "results/step_${steps}.ckpt"
 
 Variables are expanded by the worker before parsing. Expansion is skipped inside single quotes; double-quoted values still expand. `let name=value` and `let name value` are both accepted.
 
+Repeat a command without adding a loop construct:
+
+```text
+repeat 10 step 25
+repeat 5 measure rg
+```
+
 Scripts do not contain loops or conditionals. Compose larger workflows by calling `script other.secs`.
 
 ## 4. Loading and checkpoints
 
 ```text
-open data/test/2LYZ.cif ph=7.0 temp=310 pressure=0 ionic=0.15 box_pad=10 relax=2000 tolerance=2.0 strict=true
-open_pdb 2LYZ ph=7.0 temp=310 pressure=0 ionic=0.15
+open data/test/2LYZ.cif ph=7.0 temp=310 pressure=0 ionic=0.15 box_pad=10 relax=2000 tolerance=2.0 strict=true repair=auto
+open_pdb 2LYZ ph=7.0 temp=310 pressure=0 ionic=0.15 repair=auto
 load state results/step100.ckpt
 restore results/step100.ckpt
 save state results/step100.ckpt
@@ -134,6 +143,7 @@ save state results/step100.ckpt
 | `relax` / `relax_iters` | Build relaxation iterations |
 | `tolerance` | Build/structure tolerance |
 | `strict` / `strict_incomplete` | Reject incomplete structures when true |
+| `repair` / `repair_missing_sidechains` | Reconstruct supported missing heavy sidechains with `auto` |
 
 `open_pdb` uses the network-enabled build to fetch an RCSB structure. Checkpoint files include the engine state, command variables, plot/watch selections, and router settings.
 
@@ -144,6 +154,7 @@ equilibrate ramp=300 hold=100 t_start=100 gamma=10 k_restraint=0 restrain_h=fals
 equil ramp=300 hold=100
 run             # continuous background integration in the TUI
 run 1000        # synchronous fixed-step run
+repeat 10 step 25
 step            # one step
 step 25
 pause
@@ -194,6 +205,10 @@ vars
 env
 help
 help metrics
+help simulation
+help analysis
+help scripting
+help plugins
 ```
 
 Presets:
@@ -422,6 +437,91 @@ script production.secs
 ```
 
 A parse or execution error prints `ERROR line N: ...` and stops the current script. Commands before the error may already have changed the engine, so save checkpoints at meaningful boundaries.
+
+## 12.1 MD profiler (`profiler md`)
+
+`profiler md` is the engine-side version of the detailed MD benchmark that
+used to exist only as `tests/benchmark_md.rs`. It is a normal command: it works
+in the TUI, the REPL, `.secs` scripts, `--cmd` and JSON consumers
+(`CommandReport.profiler` / `CommandReport::to_json()`).
+
+```text
+# in the TUI / REPL, with a structure already loaded:
+profiler md                                  # 10 warm-up + 100 measured steps, 310 K
+profiler md steps=200 warmup=10 temp=310     # custom run length
+profiler md pme_cache=true                   # reciprocal-space cache regression probe
+profiler md sweep=all                        # + neighbor-skin and PME sweeps (rebuilds systems)
+profiler md sweep=skin structure=model.cif skin=1,2,3,4 sweep_steps=50
+profiler md sweep=pme pme=1.25:0.22,1.0:0.26,0.8:0.30
+```
+
+From the shell (headless, no TUI):
+
+```bash
+spice-engine --headless --cmd 'open data/test/2LYZ.cif; profiler md steps=100'
+```
+
+Options (all `key=value`):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `steps` | `100` | Measured production steps (after warm-up) |
+| `warmup` | `10` | Warm-up steps excluded from statistics |
+| `temp` | `310` | Temperature (K) used to re-seed velocities after warm-up |
+| `sweep` | `none` | `none`, `skin`, `pme`, or `all` |
+| `structure` | `data/test/2LYZ.cif` (sweeps) | Structure used by the sweep sub-profiles |
+| `skin` | `1,2,3,4` | Neighbor-skin values (Å) for the skin sweep |
+| `pme` | `1.25:0.22,1.0:0.26,0.8:0.30` | `mesh_spacing:alpha` points for the PME sweep |
+| `sweep_steps` | `steps` | Measured steps per sweep point after a 3-step warm-up (defaults to the same `steps` as the production profile) |
+| `pme_cache` | `false` | Run the PME cache regression (fresh reciprocal forces every step) |
+
+`profiler md` profiles the **current engine state in place**: it does not
+rebuild or re-solvate, and it advances the simulation by `warmup + steps`
+steps (same as `benchmark_md.rs`). The sweeps change build-time parameters, so
+they build separate throw-away systems from the structure. `profile md` is
+accepted as an alias. `profiler ppi` / `profiler pmi` are intentionally
+rejected for now (`available: md`); they will be added as new targets in the
+same command family.
+
+The printed report is human-facing and organised in sections:
+
+1. **Machine / platform** — OS, arch/target, CPU model, physical/logical cores,
+   CPU frequency, total RAM, build profile + engine version, SIMD set, device,
+   rayon thread count, pointer width.
+2. **Host state before run** — load average (1/5/15 min), available/in-use
+   memory, swap, CPU utilisation over a short sample (Linux also shows PSI), the
+   process's own RSS, macOS thermal throttle state, capture timestamp. Captured
+   *before* the warm-up steps start.
+3. **System parameters** — residues/chains/solute atoms/waters/ions, box
+   extent + volume + density, net charge + effective ionic strength, target
+   temperature/pressure, `dt`, integrator + thermostat, force field + content,
+   hydrogen constraint, pH, cutoffs + SPME mesh spacing/alpha, trajectory state.
+4. **Usage** — the `profiler md ...` command that produced this report plus the
+   full option list.
+5. **Production timing** — steps measured / warm-up / temperature, wall mean
+   (min, max), p50/p95/p99, throughput (steps/s and ns/day at the run's `dt`).
+6. **Engine phase split** — mean µs/step per phase with a percentage share and
+   a small ASCII bar chart (`bonded`, `nonbonded short`, `Ewald long (PME)`,
+   `neighbor check`, `neighbor rebuild`, `integration`, `ambient`, `thermostat`,
+   `barostat`, `snapshot`, `other/residual`), plus the total. Phase timers are
+   accumulated on every step during the profile (the engine's normal sampling
+   cadence is restored afterwards), so short runs still get a real split.
+7. **Step classes** — per class (`ordinary`, `pme`, `rebuild`, `pme+rebuild`):
+   count, mean/max wall ms, share, mean bonded/short/long/constraint virial,
+   non-finite count; plus `neighbor_rebuild_count`, `pme_ratio` and
+   `virial_nonfinite_steps`.
+8. **Pair-stream layout** — atoms/waters, total pairs, SIMD / scalar /
+   water-SIMD / water-water-SIMD / scalar-tail counts.
+9. Optional **neighbor-skin sweep**, **PME parameter sweep**, **PME cache
+   regression** tables when requested.
+
+The same content is available in machine-readable form:
+`CommandReport.profiler.to_kv_lines()` / `to_lines()` (stable `key=value`
+lines) and `to_json()` (`CommandReport::to_json()["profiler"]`, including the
+`context` object with `machine` / `host` / `system` / `settings`).
+
+If the simulation crashes during the profile, `CRASHED: ...` is printed and the
+statistics cover the steps completed before the crash.
 
 ## 13. Help and completion
 

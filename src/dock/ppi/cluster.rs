@@ -21,6 +21,7 @@ pub struct PpiCluster {
     pub best_member_score: f64,
     /// Optional distant uniform-fallback member retained for soft/unbound coverage.
     pub alternate_uniform: Option<FftHit>,
+    pub is_isolated_basin: bool,
 }
 
 fn rmsd(a: &[Vec3], b: &[Vec3]) -> f64 {
@@ -113,7 +114,45 @@ pub(super) fn cluster_with_reserve(
     uniform_order.sort_by(|&a, &b| hits[b].fft_score.total_cmp(&hits[a].fft_score));
     let mut score_order: Vec<usize> = (0..m).collect();
     score_order.sort_by(|&a, &b| hits[b].fft_score.total_cmp(&hits[a].fft_score));
-    let supplement_budget = reserve.min(max_clusters);
+    let isolated_uniform_indices: Vec<usize> = if uniform_reserve > 0 {
+        uniform_order
+            .iter()
+            .copied()
+            .filter(|&i| {
+                neighbors[i]
+                    .iter()
+                    .filter(|&&j| hits[j].is_uniform_fallback)
+                    .count()
+                    <= 2
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let isolated_uniform = if uniform_reserve > 0 {
+        let uniform_count = uniform_order.len();
+        let isolated_count = isolated_uniform_indices.len();
+        let isolated_ratio = isolated_count as f64 / uniform_count.max(1) as f64;
+        if isolated_ratio >= 0.20 {
+            let budget = ((max_clusters as f64) * isolated_ratio.sqrt() * 0.35).ceil() as usize;
+            budget.min(max_clusters / 3).min(isolated_count)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let effective_reserve = reserve.max(isolated_uniform);
+    if isolated_uniform > 0 && std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+        eprintln!(
+            "STAGE isolated_basin_router uniform={} isolated={} reserve={} ratio={:.3}",
+            uniform_order.len(),
+            isolated_uniform,
+            effective_reserve,
+            isolated_uniform as f64 / uniform_order.len().max(1) as f64
+        );
+    }
+    let supplement_budget = effective_reserve.min(max_clusters);
     let main_budget = max_clusters.saturating_sub(supplement_budget);
     let mut clusters: Vec<PpiCluster> = Vec::new();
     while clusters.len() < main_budget {
@@ -391,13 +430,45 @@ pub(super) fn cluster_with_reserve(
             size,
             best_member_score: best_score,
             alternate_uniform,
+            is_isolated_basin: false,
         });
     }
     // The main greedy pass can exhaust its budget while many active basins remain.
     // Add an adaptive quantile supplement so an unrepresented basin is not lost solely
     // because a neighboring score quantile already consumed the seat.
-    if reserve > 0 && !active.iter().all(|&is_active| !is_active) {
-        let active_snapshot: Vec<usize> = score_order.iter().copied().filter(|&i| active[i]).collect();
+    if effective_reserve > 0 && !active.iter().all(|&is_active| !is_active) {
+        let mut active_snapshot: Vec<usize> = score_order.iter().copied().filter(|&i| active[i]).collect();
+        let isolated_candidates: Vec<usize> = isolated_uniform_indices
+            .iter()
+            .copied()
+            .filter(|&i| active[i])
+            .collect();
+        let available_supplement = supplement_budget.min(active_snapshot.len());
+        if isolated_uniform > 0 && std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
+            let traced = std::env::var("SPICE_PPI_TRACE_ID")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok());
+            eprintln!(
+                "STAGE isolated_active total={} available={} target_active={}",
+                isolated_candidates.len(),
+                available_supplement,
+                traced
+                    .and_then(|id| hits.iter().position(|h| h.provenance_id == id))
+                    .is_some_and(|i| isolated_candidates.contains(&i))
+            );
+        }
+        let direct_isolated = isolated_uniform > 0
+            && isolated_candidates.len() <= supplement_budget
+            && isolated_candidates.len() <= available_supplement.max(1);
+        if isolated_uniform > 0 {
+            active_snapshot = if direct_isolated {
+                isolated_candidates.clone()
+            } else if isolated_candidates.len() >= supplement_budget.max(1) {
+                isolated_candidates
+            } else {
+                active_snapshot
+            };
+        }
         let supplement_count = supplement_budget.min(active_snapshot.len());
         let window_count = supplement_count.div_ceil(2).max(1);
         for k in 0..supplement_count {
@@ -416,6 +487,23 @@ pub(super) fn cluster_with_reserve(
                 end.saturating_sub(1)
             };
             let mut choice: Option<(usize, f64)> = None;
+            if direct_isolated {
+                if let Some(&ci) = active_snapshot.get(k) {
+                    let min_sep = clusters
+                        .iter()
+                        .map(|c| {
+                            let center_coords = transform_coords(
+                                &ref_pts,
+                                lig.centroid,
+                                c.center.q,
+                                c.center.translation,
+                            );
+                            rmsd(&center_coords, &ca_coords[ci])
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    choice = Some((ci, min_sep));
+                }
+            }
             if let Some(trace_id) = trace_id {
                 let Some(target_index) = hits.iter().position(|h| h.provenance_id == trace_id) else {
                     continue;
@@ -510,11 +598,14 @@ pub(super) fn cluster_with_reserve(
                     supplement_count
                 );
             }
+            let mut isolated_center = hits[ci].clone();
+            isolated_center.is_isolated_basin = true;
             clusters.push(PpiCluster {
-                center: hits[ci].clone(),
+                center: isolated_center,
                 size: 1,
                 best_member_score: hits[ci].fft_score,
                 alternate_uniform: None,
+                is_isolated_basin: true,
             });
         }
     }
