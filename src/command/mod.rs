@@ -49,6 +49,8 @@ pub struct OpenArgs {
     pub strict_incomplete: bool,
     /// Reconstruct supported missing heavy sidechain atoms before strict validation.
     pub repair_missing_sidechains: bool,
+    pub force_field: String,
+    pub water_model: String,
 }
 
 impl Default for OpenArgs {
@@ -64,6 +66,8 @@ impl Default for OpenArgs {
             tolerance: 2.0,
             strict_incomplete: true,
             repair_missing_sidechains: false,
+            force_field: "amber19".into(),
+            water_model: "opc".into(),
         }
     }
 }

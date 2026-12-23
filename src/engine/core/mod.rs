@@ -79,14 +79,14 @@
 // todo forth each time. If practical.
 
 #[path = "../preparation/add_hydrogens/mod.rs"]
-mod add_hydrogens;
+pub(crate) mod add_hydrogens;
 #[path = "../analysis.rs"]
 pub mod analysis;
 #[path = "../geometry/barostat.rs"]
 mod barostat;
-#[path = "../forcefield/bonded.rs"]
+#[path = "../../forcefield/bonded.rs"]
 mod bonded;
-#[path = "../forcefield/bonded_forces.rs"]
+#[path = "../../forcefield/bonded_forces.rs"]
 mod bonded_forces;
 #[path = "../utility/clock.rs"]
 pub mod clock;
@@ -96,22 +96,20 @@ mod config;
 pub mod cosolvent_presets;
 #[path = "../utility/entropy.rs"]
 pub mod entropy;
-#[path = "../forcefield/forces.rs"]
+#[path = "../../forcefield/forces.rs"]
 mod forces;
 #[path = "../integrator/integrate.rs"]
 pub mod integrate;
-#[path = "../forcefield/neighbors.rs"]
+#[path = "../../forcefield/neighbors/md_neighbor_list.rs"]
 mod neighbors;
-#[path = "../forcefield/non_bonded/mod.rs"]
+#[path = "../../forcefield/nonbonded/md/mod.rs"]
 mod non_bonded;
 #[path = "../panteva.rs"]
 pub mod panteva;
-#[path = "../forcefield/params.rs"]
-pub mod params;
 #[path = "../preparation/prep.rs"]
 mod prep;
 #[cfg(target_arch = "x86_64")]
-#[path = "../forcefield/simd.rs"]
+#[path = "../../forcefield/simd/md_atoms.rs"]
 mod simd;
 #[path = "../utility/snapshot.rs"]
 pub mod snapshot;
@@ -126,31 +124,18 @@ mod util;
 
 #[path = "../constraints/com_zero.rs"]
 mod com_zero;
-#[cfg(feature = "cuda")]
-#[path = "../forcefield/gpu_interface.rs"]
-mod gpu_interface;
 #[path = "../constraints/minimize_energy.rs"]
 pub mod minimize_energy;
 
-#[path = "../forcefield/alchemical/mod.rs"]
+#[path = "../../forcefield/alchemical/mod.rs"]
 pub mod alchemical;
 #[path = "../preparation/param_inference/mod.rs"]
 pub mod param_inference;
-// v1.3.9 web split. `pci_files` is the candle-free bincode half (water
-// template load + preference-file save) and compiles in every build.
-// `partial_charge_inference` is the candle GNN half; slim builds (wasm)
-// opt out via `--no-default-features` so candle/getrandom never enter the
-// graph. Callers reach the always-on helpers through `md_core::pci_files`.
-#[cfg(feature = "inference")]
-#[path = "../preparation/partial_charge_inference/mod.rs"]
-pub mod partial_charge_inference;
-#[path = "../preparation/partial_charge_inference/files.rs"]
+#[path = "../utility/pci_files.rs"]
 pub mod pci_files;
 #[path = "../utility/sa_surface.rs"]
 mod sa_surface;
 
-#[cfg(feature = "cuda")]
-use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashSet},
     error::Error,
@@ -175,11 +160,6 @@ use bio_files::{
 };
 pub use bonded::{LINCS_ITER_DEFAULT, LINCS_ORDER_DEFAULT, SHAKE_TOL_DEFAULT};
 pub use config::{ComMotionRemoval, MdConfig};
-#[cfg(feature = "cuda")]
-use cudarc::{
-    driver::{CudaContext, CudaStream},
-    nvrtc::Ptx,
-};
 use ewald::PmeRecip;
 pub use integrate::Integrator;
 #[allow(unused)]
@@ -193,7 +173,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 pub use solvent::{
-    ForcesOnWaterMol, Solvent, WaterMolOpc,
+    ForcesOnWaterMol, Solvent, WaterModel, WaterMolOpc,
     init::{
         OCTANOL_WATER_TEMPLATE, SolventTemplateType, WATER_TEMPLATE_60A, WaterInitTemplate,
         water_mols_from_template, water_mols_from_template_in_region,
@@ -205,17 +185,15 @@ pub use solvent::{
     template_creation::{CustomSolventCount, make_water_mols_grid},
 };
 
-#[cfg(feature = "cuda")]
-use crate::engine::md_core::gpu_interface::{ForcesPositsGpu, GpuKernels, PerNeighborGpu};
 use crate::engine::md_core::non_bonded::{WaterSoluteBatch8, WaterWaterBatch8};
 #[cfg(target_arch = "x86_64")]
 use crate::engine::md_core::solvent::{WaterMolx8, WaterMolx16};
+use crate::forcefield::parameters::FfParamSet;
 use crate::engine::md_core::{
     alchemical::StateAlchemical,
     barostat::Barostat,
     non_bonded::{CHARGE_UNIT_SCALER, CompactNonBondedPair, LjTables, NumericSimdPair},
     param_inference::update_small_mol_params,
-    params::FfParamSet,
     snapshot::Snapshot,
     solvent::{init::water_mols_from_template_in_region_avoiding, octanol::octanol_mols_from_gro},
     util::{ComputationTimeSums, build_adjacency_list},
@@ -226,11 +204,6 @@ pub use crate::engine::md_core::{
     solvent::octanol::make_octanol,
     thermostat::{LANGEVIN_GAMMA_DEFAULT, TAU_TEMP_DEFAULT},
 };
-
-// Note: If you haven't generated this file yet when compiling (e.g. from a freshly-cloned repo),
-// make an edit to one of the CUDA files (e.g. add a newline), then run, to create this file.
-#[cfg(feature = "cuda")]
-const PTX: &str = include_str!("../dynamics.ptx");
 
 // Multiply by this to convert from kcal/mol to amu • (Å/ps)²  Multiply all accelerations by this.
 // Converts *into* our internal units.
@@ -267,8 +240,6 @@ const COMPUTATION_TIME_RATIO: usize = 20;
 pub enum ComputationDevice {
     #[default]
     Cpu,
-    #[cfg(feature = "cuda")]
-    Gpu(Arc<CudaStream>),
 }
 
 /// Represents problems loading parameters. For example, if an atom is missing a force field type
@@ -760,14 +731,6 @@ pub struct MdState {
     snapshot_queue_for_dcd: Vec<Snapshot>,
     snapshot_queue_for_trr: Vec<Snapshot>,
     snapshot_queue_for_xtc: Vec<Snapshot>,
-    #[cfg(feature = "cuda")]
-    gpu_kernels: Option<GpuKernels>,
-    /// These store handles to data structures on the GPU. We pass them to the kernel each
-    /// step, but don't transfer. Init to None. Populated during the run.
-    #[cfg(feature = "cuda")]
-    forces_posits_gpu: Option<ForcesPositsGpu>,
-    #[cfg(feature = "cuda")]
-    per_neighbor_gpu: Option<PerNeighborGpu>,
     pub neighbor_rebuild_count: usize,
     /// A cache of accel_factor / mass, per atom. Built once, at init.
     mass_accel_factor: Vec<f32>,
@@ -843,6 +806,9 @@ impl MdState {
         mols: &[MolDynamics],
         param_set: &FfParamSet,
     ) -> Result<(Self, Vec<MolDynamics>), ParamError> {
+        if !cfg.water_model.is_implemented() && !matches!(cfg.solvent, Solvent::None | Solvent::Custom(_)) {
+            return Err(ParamError::new(&format!("water model '{}' is not implemented yet", cfg.water_model.name())));
+        }
         #[cfg(target_arch = "x86_64")]
         unsafe {
             let mut mxcsr: u32 = 0;
@@ -1285,40 +1251,6 @@ impl MdState {
 
         // Initializes the FFT planner[s], among other things.
         result.regen_pme(dev);
-
-        // Allocate force buffers on the GPU, and store a handle. Used for the entire run.
-        // Initialize the per-neighbor data as well; we will do this again every time
-        // we compute neighbors.
-        #[cfg(feature = "cuda")]
-        if let ComputationDevice::Gpu(stream) = dev {
-            let ctx = CudaContext::new(0).unwrap();
-            let module = ctx.load_module(Ptx::from_src(PTX)).unwrap();
-
-            result.gpu_kernels = Some(GpuKernels {
-                primary: module.load_function("nonbonded_force_kernel").unwrap(),
-                alchemical: module
-                    .load_function("nonbonded_force_alchemical_kernel")
-                    .unwrap(),
-                zero_f32: module.load_function("zero_f32").unwrap(),
-                zero_f64: module.load_function("zero_f64").unwrap(),
-            });
-
-            result.forces_posits_gpu = Some(ForcesPositsGpu::new(
-                stream,
-                result.atoms.len(),
-                result.water.len(),
-                result.cfg.coulomb_cutoff,
-                result.cfg.spme_alpha,
-            ));
-
-            result.per_neighbor_gpu = Some(PerNeighborGpu::new(
-                stream,
-                &result.nb_pairs,
-                &result.atoms,
-                &result.water,
-                &result.lj_tables,
-            ));
-        }
 
         // todo: Move this AR
         // Pack SIMD once at init.

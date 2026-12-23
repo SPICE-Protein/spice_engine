@@ -1,6 +1,6 @@
 //! System construction: prepare a peptide from mmCIF and build the MD state.
 
-use crate::engine::md_core::params::{FfParamSet, prepare_peptide_mmcif};
+use crate::forcefield::parameters::{FfParamSet, prepare_peptide_mmcif};
 use crate::engine::md_core::{
     ComputationDevice, FfMolType, HydrogenConstraint, MdConfig, MdState, MolDynamics, SimBoxInit,
 };
@@ -10,6 +10,7 @@ use crate::engine::SpiceEngine;
 use crate::env::EnvParams;
 use crate::equilibrate::{EquilConfig, equilibrate};
 use crate::forcefield::{ComputationContent, ForceFieldSelection};
+use crate::system::{ComponentKind, ComponentTopology, SystemInput, SystemTopology};
 use crate::topology::ProteinTopology;
 
 /// Options controlling system construction.
@@ -20,6 +21,8 @@ pub struct BuildOptions {
     pub computation_content: ComputationContent,
     /// Existing force-field family used for this content.
     pub force_field: ForceFieldSelection,
+    /// Explicit rigid water model used for solvent insertion and kernels.
+    pub water_model: crate::engine::md_core::WaterModel,
     /// Box padding (Å) around the solute.
     pub box_padding_angstrom: f32,
     /// SPME reciprocal mesh spacing in Å. Smaller values improve reciprocal
@@ -82,7 +85,7 @@ impl Default for BuildOptions {
             env: EnvParams::default(),
             computation_content: ComputationContent::Protein,
             force_field: ForceFieldSelection::Amber19,
-            box_padding_angstrom: 10.0,
+            water_model: crate::engine::md_core::WaterModel::default(),            box_padding_angstrom: 10.0,
             spme_mesh_spacing: 1.0,
             spme_alpha: 0.26,
             neighbor_skin: 2.0,
@@ -111,13 +114,93 @@ impl Default for BuildOptions {
 /// The environment (pH, temperature, pressure, ionic strength) is baked into the
 /// system at build time: pH sets protonation states, T/P configure thermostat and
 /// barostat, and ionic strength adds Na⁺/Cl⁻ salt pairs (via the dynamics fork).
+/// Assemble already prepared components into one MD system. Cross-component
+/// bonded terms are absent by default; the MD kernels evaluate their LJ/Coulomb
+/// interactions in the same periodic state.
+pub fn build_system_from_components(
+    dev: &ComputationDevice,
+    _param_set: &FfParamSet,
+    input: &SystemInput,
+    opts: &BuildOptions,
+) -> Result<SpiceEngine, String> {
+    // Prepare the selected force-field provider at the build boundary. This does
+    // not silently substitute Amber; unsupported providers fail honestly below.
+    let _prepared_force_field = opts
+        .force_field
+        .prepare_for_content(opts.computation_content)
+        .map_err(|e| e.to_string())?;
+    opts.force_field.validate_md_runtime().map_err(|e| e.to_string())?;
+    if !opts.force_field.supports_content(opts.computation_content) {
+        return Err(format!("force field '{}' does not support computation content {:?}", opts.force_field.name(), opts.computation_content));
+    }
+    let runtime_params = opts.force_field.load_md_params().map_err(|e| e.to_string())?;
+    let param_set = &runtime_params;
+    let mut mols = Vec::with_capacity(input.components.len());
+    let mut components = Vec::with_capacity(input.components.len());
+    let mut atom_to_component = Vec::new();
+    let mut protein = None;
+    for (molecule_index, component) in input.components.iter().enumerate() {
+        let expected = component.kind.ff_mol_type();
+        if component.molecule.ff_mol_type != expected {
+            return Err(format!("component '{}' declares {:?} but carries {:?}", component.id, component.kind, component.molecule.ff_mol_type));
+        }
+        let has_params = match expected {
+            FfMolType::Peptide => param_set.peptide.is_some(),
+            FfMolType::Rna => param_set.rna.is_some(),
+            FfMolType::Dna => param_set.dna.is_some(),
+            FfMolType::SmallOrganic => param_set.small_mol.is_some(),
+            FfMolType::Lipid => param_set.lipids.is_some(),
+            FfMolType::Carbohydrate => param_set.carbohydrates.is_some(),
+        };
+        if !has_params { return Err(format!("no general parameters loaded for component '{}' ({expected:?})", component.id)); }
+        let start = atom_to_component.len();
+        let count = component.molecule.atoms.len();
+        atom_to_component.extend(std::iter::repeat_n(molecule_index, count));
+        if let Some(top) = &component.protein_topology {
+            if protein.is_some() { return Err("multiple protein topology views are not supported yet".into()); }
+            protein = Some(top.clone());
+        }
+        components.push(ComponentTopology { id: component.id.clone(), kind: component.kind, molecule_index, atom_indices: (start..start+count).collect() });
+        mols.push(component.molecule.clone());
+    }
+    let topology = SystemTopology { components, atom_to_component, protein };
+    let cfg = md_config(opts);
+    let (state, _) = MdState::new(dev, &cfg, &mols, param_set).map_err(|e| e.to_string())?;
+    let n_ca = topology.protein.as_ref().map_or(0, |p| p.ca_indices.len());
+    Ok(SpiceEngine { state, topology, env: opts.env, dev: dev.clone(), dt_ps: 0.002, computation_content: opts.computation_content, force_field: opts.force_field, u_history: Default::default(), trend: None, ca_acc: vec![[0.0; 3]; n_ca], ca_n: 0 })
+}
+
+fn md_config(opts: &BuildOptions) -> MdConfig {
+    MdConfig {
+        temp_target: opts.env.temp_k,
+        barostat_cfg: (opts.env.pressure_bar > 0.0).then_some(Default::default()),
+        hydrogen_constraint: opts.hydrogen_constraint,
+        sim_box: SimBoxInit::Pad(opts.box_padding_angstrom),
+        spme_mesh_spacing: opts.spme_mesh_spacing,
+        spme_alpha: opts.spme_alpha,
+        neighbor_skin: opts.neighbor_skin,
+        max_init_relaxation_iters: opts.relax_iters,
+        energy_minimization_tolerance: opts.energy_minimization_tolerance,
+        solvent: crate::engine::md_core::Solvent::None,
+        water_model: opts.water_model,
+        salt_concentration_m: None,
+        efield: opts.env.efield, efield_omega: opts.env.efield_omega,
+        cosolvents: opts.cosolvents.clone(), salts: opts.salts.clone(), divalent_salts: vec![],
+        recenter_sim_box: false,
+        snapshot_handlers: crate::engine::md_core::snapshot::SnapshotHandlers::none(),
+        ..Default::default()
+    }
+}
+
 pub fn build_system(
     dev: &ComputationDevice,
-    param_set: &FfParamSet,
+    _param_set: &FfParamSet,
     protein: MmCif,
     opts: &BuildOptions,
 ) -> Result<SpiceEngine, String> {
     let mut protein = protein;
+    let runtime_params = opts.force_field.load_md_params().map_err(|e| e.to_string())?;
+    let param_set = &runtime_params;
 
     if !opts.force_field.supports_content(opts.computation_content) {
         return Err(format!(
@@ -150,7 +233,12 @@ pub fn build_system(
     )
     .map_err(|e| e.to_string())?;
 
-    let topology = ProteinTopology::from_prepared(&protein)?;
+    let protein_topology = ProteinTopology::from_prepared(&protein)?;
+    let topology = SystemTopology {
+        components: vec![ComponentTopology { id: "protein".into(), kind: ComponentKind::Protein, molecule_index: 0, atom_indices: (0..protein.atoms.len()).collect() }],
+        atom_to_component: vec![0; protein.atoms.len()],
+        protein: Some(protein_topology),
+    };
 
     let mol = MolDynamics {
         ff_mol_type: FfMolType::Peptide,
@@ -173,6 +261,7 @@ pub fn build_system(
         neighbor_skin: opts.neighbor_skin,
         max_init_relaxation_iters: opts.relax_iters,
         energy_minimization_tolerance: opts.energy_minimization_tolerance,
+        water_model: opts.water_model,
         salt_concentration_m: if opts.env.ionic_strength_m > 0.0 {
             Some(opts.env.ionic_strength_m)
         } else {
@@ -310,7 +399,12 @@ pub fn build_mutant_by_solvent_reuse(
     )
     .map_err(|e| e.to_string())?;
 
-    let topology = ProteinTopology::from_prepared(&protein)?;
+    let protein_topology = ProteinTopology::from_prepared(&protein)?;
+    let topology = SystemTopology {
+        components: vec![ComponentTopology { id: "protein".into(), kind: ComponentKind::Protein, molecule_index: 0, atom_indices: (0..protein.atoms.len()).collect() }],
+        atom_to_component: vec![0; protein.atoms.len()],
+        protein: Some(protein_topology),
+    };
 
     let mol = MolDynamics {
         ff_mol_type: FfMolType::Peptide,

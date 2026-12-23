@@ -52,6 +52,27 @@ pub(crate) mod template_creation;
 
 use opc_settle::RA;
 
+/// Selects the rigid water model used by solvent initialization and force evaluation.
+/// OPC is the currently implemented model. Other variants are explicit extension
+/// points and fail at build time until their template, charges, geometry, PME and
+/// kernels are supplied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+pub enum WaterModel {
+    #[default]
+    Opc,
+    Tip3p,
+    Tip4p,
+    Spce,
+}
+
+impl WaterModel {
+    pub const fn name(self) -> &'static str {
+        match self { Self::Opc => "opc", Self::Tip3p => "tip3p", Self::Tip4p => "tip4p", Self::Spce => "spce" }
+    }
+
+    pub const fn is_implemented(self) -> bool { matches!(self, Self::Opc) }
+}
+
 // Constant parameters below are for the OPC solvent (JPCL, 2014, 5 (21), pp 3863-3871)
 // (Amber 2025, frcmod.opc) EP/M is the massless, 4th charge.
 // These values are taken directly from `frcmod.opc`, in the Amber package. We have omitted

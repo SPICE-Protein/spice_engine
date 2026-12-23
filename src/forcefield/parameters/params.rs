@@ -5,6 +5,8 @@
 
 use std::{collections::HashMap, io, path::PathBuf};
 
+use lin_alg::f64::Vec3;
+
 use bio_files::{
     AtomGeneric, BondGeneric, ChainGeneric, LipidStandard, MmCif, ResidueEnd, ResidueGeneric,
     ResidueType, create_bonds,
@@ -15,9 +17,10 @@ use bio_files::{
 };
 use na_seq::{AminoAcid, AminoAcidGeneral, AminoAcidProtenationVariant, AtomTypeInRes, Element};
 
-use crate::{
+use crate::forcefield::parameters::charmm36m::parse_charmm_parameters;
+use crate::engine::md_core::{
     Dihedral, ParamError,
-    add_hydrogens::ph::{resolve_his_tautomer_by_geometry, resolve_variant},
+    add_hydrogens::ph::{PKA_ASP, PKA_GLU, resolve_his_tautomer_by_geometry, resolve_variant},
     merge_params, populate_hydrogens_dihedrals,
 };
 
@@ -27,26 +30,26 @@ pub type NucleicAcidFfChargeMap = HashMap<NucleotideTemplate, Vec<ChargeParams>>
 
 // We include Amber parameter files with this package.
 // Proteins and amino acids:
-const PARM_19: &str = include_str!("data/parm19.dat"); // Bonded, and LJ
-const FRCMOD_FF19SB: &str = include_str!("data/frcmod.ff19SB"); // Bonded, and LJ: overrides and new types
-pub const AMINO_19: &str = include_str!("data/amino19.lib"); // Charge; internal residues
-const AMINO_NT12: &str = include_str!("data/aminont12.lib"); // Charge; protonated N-terminus residues
-const AMINO_CT12: &str = include_str!("data/aminoct12.lib"); // Charge; protonated C-terminus residues
+const PARM_19: &str = include_str!("data/amber/ff19sb/parm19.dat"); // Bonded, and LJ
+const FRCMOD_FF19SB: &str = include_str!("data/amber/ff19sb/frcmod.ff19SB"); // Bonded, and LJ: overrides and new types
+pub const AMINO_19: &str = include_str!("data/amber/ff19sb/amino19.lib"); // Charge; internal residues
+const AMINO_NT12: &str = include_str!("data/amber/ff19sb/aminont12.lib"); // Charge; protonated N-terminus residues
+const AMINO_CT12: &str = include_str!("data/amber/ff19sb/aminoct12.lib"); // Charge; protonated C-terminus residues
 
 // Ligands/small organic molecules: *General Amber Force Fields*.
-const GAFF2: &str = include_str!("data/gaff2.dat");
+const GAFF2: &str = include_str!("data/amber/gaff2/gaff2.dat");
 // Lipids
-const LIPID_21: &str = include_str!("data/lipid21.dat"); // Bonded and LJ
+const LIPID_21: &str = include_str!("data/amber/lipid21/lipid21.dat"); // Bonded and LJ
 
 // Public, so we can use it for lipid templates.
-pub const LIPID_21_LIB: &str = include_str!("data/lipid21.lib"); // Charge and FF names
+pub const LIPID_21_LIB: &str = include_str!("data/amber/lipid21/lipid21.lib"); // Charge and FF names
 
 // DNA (OL24) and RNA (OL3)
-pub const OL24_LIB: &str = include_str!("data/ff-nucleic-OL24.lib");
-const OL24_FRCMOD: &str = include_str!("data/ff-nucleic-OL24.frcmod");
+pub const OL24_LIB: &str = include_str!("data/amber/nucleic_acids/ff-nucleic-OL24.lib");
+const OL24_FRCMOD: &str = include_str!("data/amber/nucleic_acids/ff-nucleic-OL24.frcmod");
 // todo: frcmod.protonated_nucleic?
 // RNA (I believe this is the OL3 Amber's FF page recommends?)
-pub const RNA_LIB: &str = include_str!("data/RNA.lib");
+pub const RNA_LIB: &str = include_str!("data/amber/nucleic_acids/RNA.lib");
 // todo: RNA.YIL.lib? RNA_CI.lib? RNA_Shaw.lib? These are, I believe, "alternative" libraries,
 // todo, and not required. YIL: Yildirim torsion refit. CI: Legacy Cornell-style. SHAW: incomplete,
 // todo from a person named Shaw.
@@ -161,6 +164,15 @@ impl FfParamSet {
     /// Create a parameter set using Amber parameters included with this library. This uses
     /// the param sets recommended by Amber, CAO Sept 2025: ff19SB, OL24, OL3, GLYCAM_06j, lipids21,
     /// and gaff2.
+    pub fn new_charmm36m() -> io::Result<Self> {
+        let mut result = Self::new_amber()?;
+        let charmm = parse_charmm_parameters(include_str!("data/charmm/par_all36m_prot.prm"))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        let amber_protein = result.peptide.take().ok_or_else(|| io::Error::other("Amber protein baseline missing"))?;
+        result.peptide = Some(merge_params(&charmm, &amber_protein));
+        Ok(result)
+    }
+
     pub fn new_amber() -> io::Result<Self> {
         let mut result = FfParamSet::default();
 
@@ -221,6 +233,31 @@ pub struct ProtFfChargeMapSet {
     pub c_terminus: ProtFfChargeMap,
 }
 
+/// Default protonation variant for an amino acid at a given pH.
+///
+/// This must match the H-placement rules in `add_hydrogens/ph.rs`: below the
+/// acidic pKa, Asp/Glu are the protonated ASH/GLH forms, whose carboxylate O is
+/// typed "OH" and the added H "HO" (amino19.lib). Typing them as the standard
+/// deprotonated forms leaves an O2–HB2 bond that has no parameters, which used
+/// to crash low-pH builds (pH 0–4 → "Missing bond params for O2-HB2").
+fn default_aa_general(aa: AminoAcid, ph: f32, end: ResidueEnd) -> AminoAcidGeneral {
+    // Terminal charge libs (aminont12/aminoct12) ship no ASH/GLH/CYM/LYN
+    // units. Keep terminal residues on their standard variant at every pH —
+    // the same gate the H-placement pass uses.
+    if !matches!(end, ResidueEnd::Internal) {
+        return AminoAcidGeneral::Standard(aa);
+    }
+    match aa {
+        AminoAcid::Asp if ph < PKA_ASP => {
+            AminoAcidGeneral::Variant(AminoAcidProtenationVariant::Ash)
+        }
+        AminoAcid::Glu if ph < PKA_GLU => {
+            AminoAcidGeneral::Variant(AminoAcidProtenationVariant::Glh)
+        }
+        _ => AminoAcidGeneral::Standard(aa),
+    }
+}
+
 /// Populate forcefield type, and partial charge on atoms. This should be run on mmCIF
 /// files prior to running molecular dynamics on them. These files from RCSB PDB do not
 /// natively have this data.
@@ -246,7 +283,8 @@ pub fn populate_peptide_ff_and_q(
         let mut res_var_override = None;
         if let Some(map) = custom_protonation {
             if let Some(&var) = map.get(&res_i) {
-                if !matches!(&res.res_type, ResidueType::AminoAcid(aa) if var.get_standard() == Some(*aa)) {
+                if !matches!(&res.res_type, ResidueType::AminoAcid(aa) if var.get_standard() == Some(*aa))
+                {
                     return Err(ParamError::new(&format!(
                         "Residue {res_i}: protonation variant {var} is incompatible with residue"
                     )));
@@ -255,10 +293,27 @@ pub fn populate_peptide_ff_and_q(
             }
         }
 
+        // Terminal charge libs ship no ASH/GLH/CYM/LYN units. Ignore those
+        // overrides on terminal residues so the FF typing matches the H map
+        // (which also forces the standard variant there).
+        if !matches!(res.end, ResidueEnd::Internal) {
+            if let Some(AminoAcidGeneral::Variant(v)) = res_var_override {
+                if matches!(
+                    v,
+                    AminoAcidProtenationVariant::Ash
+                        | AminoAcidProtenationVariant::Glh
+                        | AminoAcidProtenationVariant::Cym
+                        | AminoAcidProtenationVariant::Lyn
+                ) {
+                    res_var_override = None;
+                }
+            }
+        }
+
         if res_var_override.is_none() {
             if let ResidueType::AminoAcid(aa) = &res.res_type {
-                let geometry = (*aa == AminoAcid::His)
-                    .then(|| resolve_his_tautomer_by_geometry(atoms, res));
+                let geometry =
+                    (*aa == AminoAcid::His).then(|| resolve_his_tautomer_by_geometry(atoms, res));
                 // The pH ladder drives *internal* residues only. The terminal
                 // charge libs (aminont12/aminoct12) ship no terminal variants
                 // for LYN/CYM/ASH/GLH — a pH-derived variant on a terminal LYS
@@ -316,7 +371,7 @@ pub fn populate_peptide_ff_and_q(
                 if let Some(vo) = res_var_override.clone() {
                     vo
                 } else {
-                    AminoAcidGeneral::Standard(*aa)
+                    default_aa_general(*aa, ph, res.end)
                 }
             };
 
@@ -343,7 +398,7 @@ pub fn populate_peptide_ff_and_q(
                     return Err(ParamError::new(&format!(
                         "Unable to find AA mapping for {aa_gen:?} in {:?}",
                         res.end
-                    )))
+                    )));
                 }
             };
 
@@ -356,17 +411,20 @@ pub fn populate_peptide_ff_and_q(
                     atom.force_field_type = Some(charge.ff_type.clone());
                     atom.partial_charge = Some(charge.charge);
 
-                    // Deprotonated Tyr (pH > pKa): the H-addition pass omits
-                    // the phenol HH (pH-filtered by the digit map) but that
-                    // alone leaves the unit ~0.6 e shy of a real phenolate
-                    // (糙1-residual (i)). Amber's phenolate model keeps
-                    // ring/backbone charges and puts the full −1 on the unit
-                    // via the oxygen, so shift the missing portion (q_HH − 1)
-                    // onto OH. Internal residues only — termini keep standard
-                    // protonation at any pH. Mirror of the engine tree fix.
+                    // Deprotonated Tyr above its pKa (~10.5) — 糙1-residual (i).
+                    // amino19.lib ships no TYM unit: `make_h_digit_map_custom`
+                    // omits the phenol HH above the pKa, and charge SUBTRACTION
+                    // alone leaves the residue at −q_HH (≈ −0.40: fractional and
+                    // ~0.6 e shy of a real phenolate). Amber's phenolate model
+                    // keeps the ring/backbone charges and puts the full −1 on
+                    // the unit via the oxygen, so shift the missing portion
+                    // (q_HH − 1) onto OH (−0.558 → ≈ −1.15). Internal residues
+                    // only — termini keep standard protonation at any pH (the
+                    // digit-map gate in populate_hydrogens_dihedrals matches
+                    // this branch).
                     if *aa == AminoAcid::Tyr
                         && matches!(res.end, ResidueEnd::Internal)
-                        && ph > crate::add_hydrogens::ph::PKA_TYR
+                        && ph > crate::engine::md_core::add_hydrogens::ph::PKA_TYR
                         && matches!(type_in_res, AtomTypeInRes::OH)
                         && let Some(hh) = charges
                             .iter()
@@ -507,12 +565,10 @@ pub fn prepare_peptide(
     ph: f32,
     custom_protonation: Option<&HashMap<usize, AminoAcidProtenationVariant>>,
 ) -> Result<Vec<Dihedral>, ParamError> {
-    let mut dihedrals = Vec::new();
-
-    dihedrals =
+    let dihedrals =
         populate_hydrogens_dihedrals(atoms, residues, chains, ff_map, ph, custom_protonation, 0.0)?;
 
-    let disulfide_sg_sns = crate::add_hydrogens::find_disulfide_sgs(atoms, 0.0);
+    let disulfide_sg_sns = crate::engine::md_core::add_hydrogens::find_disulfide_sgs(atoms, 0.0);
 
     // todo: Similar checks for empty etc.
     populate_peptide_ff_and_q(
@@ -615,11 +671,6 @@ pub fn dedup_altloc(mol: &mut MmCif) {
     }
 }
 
-// Mirror-sync note: the incomplete-residue policy below intentionally matches
-// the engine tree (`src/engine/forcefield/params.rs`, 糙1-residual (iii)
-// upgrade) — per-residue charge-lib sidechain heavy-atom set, not merely
-// "zero sidechain atoms". Keep both copies in lockstep until the trees merge.
-
 /// Sidechain heavy atoms the charge lib defines for `aa` (everything in its
 /// internal unit except backbone N/CA/C/O, terminal OXT, and hydrogens).
 /// Protonation variants (ASH/GLH/CYM/CYX/His tautomers) never differ in HEAVY
@@ -670,6 +721,173 @@ fn expected_sidechain_heavies(
     Some(out)
 }
 
+fn residue_atom_position(mol: &MmCif, res_i: usize, name: &AtomTypeInRes) -> Option<Vec3> {
+    mol.residues[res_i].atom_sns.iter().find_map(|sn| {
+        mol.atoms.iter().find(|a| a.serial_number == *sn).and_then(|a| {
+            (a.type_in_res.as_ref() == Some(name)).then_some(a.posit)
+        })
+    })
+}
+
+fn append_repaired_atom(
+    mol: &mut MmCif,
+    res_i: usize,
+    chain_i: usize,
+    name: AtomTypeInRes,
+    element: Element,
+    posit: Vec3,
+    next_sn: &mut u32,
+) -> bool {
+    if residue_atom_position(mol, res_i, &name).is_some() {
+        return false;
+    }
+    // Reject obviously impossible placements before they enter the topology.
+    // A repaired atom may be close to its own parent, but must not sit on top
+    // of another heavy atom in the residue or in a neighboring residue.
+    let clash = mol.atoms.iter().enumerate().any(|(i, atom)| {
+        if mol.residues[res_i].atom_sns.contains(&atom.serial_number) {
+            return atom.element != Element::Hydrogen
+                && atom.type_in_res.as_ref() != Some(&name)
+                && (atom.posit - posit).magnitude() < 0.75;
+        }
+        if mol.chains[chain_i].atom_sns.contains(&atom.serial_number) {
+            return atom.element != Element::Hydrogen && (atom.posit - posit).magnitude() < 1.05;
+        }
+        let _ = i;
+        false
+    });
+    if clash {
+        return false;
+    }
+    let sn = *next_sn;
+    *next_sn += 1;
+    mol.atoms.push(AtomGeneric {
+        serial_number: sn,
+        posit,
+        element,
+        type_in_res: Some(name.clone()),
+        type_in_res_general: Some(name.to_string()),
+        force_field_type: None,
+        partial_charge: None,
+        hetero: false,
+        occupancy: Some(1.0),
+        alt_conformation_id: None,
+    });
+    mol.residues[res_i].atom_sns.push(sn);
+    mol.chains[chain_i].atom_sns.push(sn);
+    true
+}
+
+fn sidechain_parent(aa: AminoAcid, name: &AtomTypeInRes) -> Option<AtomTypeInRes> {
+    Some(match (aa, name) {
+        (_, AtomTypeInRes::CG | AtomTypeInRes::CG1 | AtomTypeInRes::CG2) => AtomTypeInRes::CB,
+        (AminoAcid::Ile, AtomTypeInRes::CD1) => AtomTypeInRes::CG1,
+        (AminoAcid::Leu, AtomTypeInRes::CD1 | AtomTypeInRes::CD2) => AtomTypeInRes::CG,
+        (_, AtomTypeInRes::CD | AtomTypeInRes::CD1 | AtomTypeInRes::CD2) => AtomTypeInRes::CG,
+        (AminoAcid::Met, AtomTypeInRes::SD) => AtomTypeInRes::CG,
+        (AminoAcid::Met, AtomTypeInRes::CE) => AtomTypeInRes::SD,
+        (_, AtomTypeInRes::CE | AtomTypeInRes::CE1 | AtomTypeInRes::CE2 | AtomTypeInRes::CE3) => AtomTypeInRes::CD,
+        (AminoAcid::Lys, AtomTypeInRes::NZ) => AtomTypeInRes::CE,
+        (AminoAcid::Arg, AtomTypeInRes::NE) => AtomTypeInRes::CD,
+        (AminoAcid::Arg, AtomTypeInRes::CZ) => AtomTypeInRes::NE,
+        (AminoAcid::Arg, AtomTypeInRes::NH1 | AtomTypeInRes::NH2) => AtomTypeInRes::CZ,
+        (AminoAcid::Asp | AminoAcid::Asn, AtomTypeInRes::OD1 | AtomTypeInRes::OD2 | AtomTypeInRes::ND2) => AtomTypeInRes::CG,
+        (AminoAcid::Glu | AminoAcid::Gln, AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::NE2) => AtomTypeInRes::CD,
+        (AminoAcid::Ser | AminoAcid::Thr, AtomTypeInRes::OG | AtomTypeInRes::OG1) => AtomTypeInRes::CB,
+        (AminoAcid::Cys, AtomTypeInRes::SG) => AtomTypeInRes::CB,
+        (AminoAcid::Met, AtomTypeInRes::SE) => AtomTypeInRes::CG,
+        (AminoAcid::Glu | AminoAcid::Gln, AtomTypeInRes::SD | AtomTypeInRes::SE) => AtomTypeInRes::CE,
+        (_, AtomTypeInRes::CZ | AtomTypeInRes::CZ1 | AtomTypeInRes::CZ2 | AtomTypeInRes::CZ3) => AtomTypeInRes::CE,
+        _ => return None,
+    })
+}
+
+fn repaired_bond_length(name: &AtomTypeInRes) -> f64 {
+    match name {
+        AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::OD1 | AtomTypeInRes::OD2 => 1.25,
+        AtomTypeInRes::OG | AtomTypeInRes::OG1 => 1.43,
+        AtomTypeInRes::NZ | AtomTypeInRes::NE | AtomTypeInRes::NH1 | AtomTypeInRes::NH2 => 1.47,
+        AtomTypeInRes::SG | AtomTypeInRes::SD | AtomTypeInRes::SE => 1.81,
+        _ => 1.53,
+    }
+}
+
+fn repaired_element(name: &AtomTypeInRes) -> Element {
+    match name {
+        AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::OD1
+        | AtomTypeInRes::OD2 | AtomTypeInRes::OG | AtomTypeInRes::OG1 => Element::Oxygen,
+        AtomTypeInRes::SG | AtomTypeInRes::SD | AtomTypeInRes::SE => Element::Sulfur,
+        AtomTypeInRes::NZ | AtomTypeInRes::NE | AtomTypeInRes::NH1 | AtomTypeInRes::NH2 => Element::Nitrogen,
+        _ => Element::Carbon,
+    }
+}
+
+/// A deterministic, conservative repair for missing heavy sidechain atoms.
+/// Ring residues are intentionally left for the strict diagnostic.
+fn repair_missing_sidechains(mol: &mut MmCif, ff_map: &ProtFfChargeMapSet) -> (usize, Vec<String>) {
+    let mut next_sn = mol.atoms.iter().map(|a| a.serial_number).max().unwrap_or(0) + 1;
+    let mut repaired = 0usize;
+    let mut repaired_residues = Vec::new();
+    for res_i in 0..mol.residues.len() {
+        let ResidueType::AminoAcid(aa) = mol.residues[res_i].res_type else { continue };
+        if matches!(aa, AminoAcid::Pro | AminoAcid::Phe | AminoAcid::Tyr | AminoAcid::Trp | AminoAcid::His) { continue; }
+        let expected = expected_sidechain_heavies(ff_map, &aa).unwrap_or_default();
+        let missing: Vec<_> = expected.iter()
+            .filter(|name| residue_atom_position(mol, res_i, name).is_none())
+            .cloned().collect();
+        if missing.is_empty() { continue; }
+        let (Some(n), Some(ca), Some(c)) = (
+            residue_atom_position(mol, res_i, &AtomTypeInRes::N),
+            residue_atom_position(mol, res_i, &AtomTypeInRes::CA),
+            residue_atom_position(mol, res_i, &AtomTypeInRes::C),
+        ) else { continue; };
+        let serial = mol.residues[res_i].serial_number;
+        let Some(chain_i) = mol.chains.iter().position(|ch| ch.residue_sns.contains(&serial)) else { continue; };
+        let mut residue_repaired = 0usize;
+        if residue_atom_position(mol, res_i, &AtomTypeInRes::CB).is_none()
+            && missing.iter().any(|name| *name == AtomTypeInRes::CB)
+        {
+            let bisector = (ca * 2.0 - n - c).to_normalized();
+            if append_repaired_atom(mol, res_i, chain_i, AtomTypeInRes::CB, Element::Carbon,
+                ca + bisector * 1.53, &mut next_sn) {
+                repaired += 1;
+                residue_repaired += 1;
+            }
+        }
+        for _ in 0..missing.len() {
+            let mut changed = false;
+            for name in &missing {
+                if residue_atom_position(mol, res_i, name).is_some() { continue; }
+                let Some(parent) = sidechain_parent(aa, name) else { continue; };
+                let Some(anchor) = residue_atom_position(mol, res_i, &parent) else { continue; };
+                let grandparent = sidechain_parent(aa, &parent)
+                    .and_then(|gp| residue_atom_position(mol, res_i, &gp));
+                let base = grandparent
+                    .map(|gp| (anchor - gp).to_normalized())
+                    .unwrap_or_else(|| (anchor - ca).to_normalized());
+                let normal = (ca - n).cross(c - ca).to_normalized();
+                let branch = if matches!(name, AtomTypeInRes::CG2 | AtomTypeInRes::CD2 | AtomTypeInRes::OE2 | AtomTypeInRes::OD2 | AtomTypeInRes::NH2) {
+                    (base - normal * 0.55).to_normalized()
+                } else if matches!(name, AtomTypeInRes::CG1 | AtomTypeInRes::CD1 | AtomTypeInRes::OE1 | AtomTypeInRes::OD1 | AtomTypeInRes::NH1) {
+                    (base + normal * 0.55).to_normalized()
+                } else { base };
+                let pos = anchor + branch * repaired_bond_length(name);
+                if append_repaired_atom(mol, res_i, chain_i, name.clone(), repaired_element(name), pos, &mut next_sn) {
+                    repaired += 1;
+                    residue_repaired += 1;
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+        if residue_repaired > 0 {
+            let name = aa.to_str(na_seq::AaIdent::ThreeLetters).to_string();
+            repaired_residues.push(format!("{}:{} +{}", name, serial, residue_repaired));
+        }
+    }
+    (repaired, repaired_residues)
+}
+
 /// Residues whose charge-lib SIDECHAIN heavy atoms are not all present
 /// (disordered/truncated crystal sidechains — 糙1-residual (iii)). The old
 /// check only caught *backbone-only* residues (zero sidechain heavies), which
@@ -706,8 +924,7 @@ fn find_incomplete_residues(
             .filter_map(|a| a.type_in_res.clone())
             .collect();
         let has = |t: &AtomTypeInRes| {
-            present.contains(t)
-                || (*t == AtomTypeInRes::SD && present.contains(&AtomTypeInRes::SE))
+            present.contains(t) || (*t == AtomTypeInRes::SD && present.contains(&AtomTypeInRes::SE))
         };
         let missing: Vec<String> = expected
             .iter()
@@ -728,25 +945,23 @@ fn find_incomplete_residues(
 
 /// See docs on `prepare_peptide`. This is a convenience variant that uses an `MmCif` file.
 ///
-/// `strict_incomplete`: reject structures with residues missing any charge-lib
-/// sidechain heavy atom (disordered/truncated crystal sidechains; per-residue
-/// check, also catches "only CB survived"). Default policy is strict (`true`):
-/// a truncated residue silently corrupts the physics, so the caller should
-/// filter/repair it upstream. Set `false` to build them with just the atoms
-/// present (warning).
+/// `strict_incomplete`: reject structures with residues whose sidechain heavy
+/// atoms are entirely missing (disordered crystal sidechains). Default policy is
+/// strict (`true`): a truncated residue silently corrupts the physics, so the
+/// caller should filter/repair it upstream. Set `false` to build them truncated
+/// (backbone + a single Cα H, with a warning).
 pub fn prepare_peptide_mmcif(
     mol: &mut MmCif,
     ff_map: &ProtFfChargeMapSet,
     ph: f32,
     custom_protonation: Option<&HashMap<usize, AminoAcidProtenationVariant>>,
     strict_incomplete: bool,
+    repair_sidechains: bool,
     // Fraction of detected disulfide bridges to chemically REDUCE at build
     // time (0.0 = fully oxidized, the historical behavior). See
     // `find_disulfide_sgs`.
     reducing_fraction: f32,
 ) -> Result<(Vec<BondGeneric>, Vec<Dihedral>), ParamError> {
-    let mut dihedrals = Vec::new();
-
     // Collapse alternate conformations (altloc A/B duplicates) before any
     // hydrogen addition, FF typing, or bond inference. This is the single choke
     // point for BOTH the mmCIF path (`Structure.from_mmcif`) and the in-memory
@@ -787,6 +1002,16 @@ pub fn prepare_peptide_mmcif(
     // Gly is exempt (the lib defines no sidechain atoms). Strict (default):
     // fail with a per-residue missing-atom list so the caller can filter/
     // repair upstream. Lenient: warn and build with whatever atoms exist.
+    if repair_sidechains {
+        let (repaired, residues) = repair_missing_sidechains(mol, ff_map);
+        if repaired > 0 {
+            eprintln!(
+                "sidechain repair: synthesized {repaired} missing heavy atom(s) in {} residue(s): {}",
+                residues.len(),
+                residues.join(", ")
+            );
+        }
+    }
     let incomplete = find_incomplete_residues(mol, ff_map);
     if !incomplete.is_empty() {
         let list = incomplete
@@ -809,7 +1034,7 @@ pub fn prepare_peptide_mmcif(
         );
     }
 
-    dihedrals = populate_hydrogens_dihedrals(
+    let dihedrals = populate_hydrogens_dihedrals(
         &mut mol.atoms,
         &mut mol.residues,
         &mut mol.chains,
@@ -821,7 +1046,8 @@ pub fn prepare_peptide_mmcif(
 
     // Detect disulfide bridges (SG–SG < 2.4 Å) — selects the CYX (oxidized Cys)
     // charge/type set so bridged SGs get the "S" ff type, not thiol "SH".
-    let disulfide_sg_sns = crate::add_hydrogens::find_disulfide_sgs(&mol.atoms, reducing_fraction);
+    let disulfide_sg_sns =
+        crate::engine::md_core::add_hydrogens::find_disulfide_sgs(&mol.atoms, reducing_fraction);
 
     // todo: Similar checks for empty etc.
     populate_peptide_ff_and_q(
@@ -972,4 +1198,61 @@ fn filter_protein_bonds(
             atoms[c_idx].type_in_res == Some(C) && atoms[n_idx].type_in_res == Some(N)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acidic_residues_use_protonated_variants_below_pka() {
+        // pH 2 is below both pKa's: ASH/GLH keep the carboxyl O–H typed OH–HO,
+        // which has bond parameters (the O2–HB2 pair does not).
+        assert_eq!(
+            default_aa_general(AminoAcid::Asp, 2.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Variant(AminoAcidProtenationVariant::Ash)
+        );
+        assert_eq!(
+            default_aa_general(AminoAcid::Glu, 2.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Variant(AminoAcidProtenationVariant::Glh)
+        );
+    }
+
+    #[test]
+    fn acidic_residues_stay_deprotonated_at_neutral_ph() {
+        assert_eq!(
+            default_aa_general(AminoAcid::Asp, 7.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Standard(AminoAcid::Asp)
+        );
+        assert_eq!(
+            default_aa_general(AminoAcid::Glu, 7.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Standard(AminoAcid::Glu)
+        );
+    }
+
+    #[test]
+    fn terminal_acid_stays_standard_below_pka() {
+        // aminont12/aminoct12 have no ASH/GLH units; selecting one there
+        // fails with "Unable to find AA mapping for Variant(Glh) in NTerminus".
+        assert_eq!(
+            default_aa_general(AminoAcid::Glu, 2.0, ResidueEnd::NTerminus),
+            AminoAcidGeneral::Standard(AminoAcid::Glu)
+        );
+        assert_eq!(
+            default_aa_general(AminoAcid::Asp, 2.0, ResidueEnd::CTerminus),
+            AminoAcidGeneral::Standard(AminoAcid::Asp)
+        );
+    }
+
+    #[test]
+    fn other_residues_ignore_ph() {
+        assert_eq!(
+            default_aa_general(AminoAcid::Lys, 2.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Standard(AminoAcid::Lys)
+        );
+        assert_eq!(
+            default_aa_general(AminoAcid::His, 12.0, ResidueEnd::Internal),
+            AminoAcidGeneral::Standard(AminoAcid::His)
+        );
+    }
 }

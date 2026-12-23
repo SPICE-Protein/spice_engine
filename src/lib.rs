@@ -25,6 +25,7 @@ pub mod profiler;
 pub mod progress;
 pub mod rna;
 pub mod structure;
+pub mod system;
 pub mod topology;
 
 #[cfg(feature = "python")]
@@ -37,7 +38,7 @@ pub mod ffi;
 pub mod web;
 
 pub use actions::{ActionMask, EnvDelta, ForceAction};
-pub use builder::{BuildOptions, build_mutant_by_solvent_reuse, build_system};
+pub use builder::{BuildOptions, build_mutant_by_solvent_reuse, build_system, build_system_from_components};
 #[cfg(not(target_arch = "wasm32"))]
 pub use checkpoint::{load_checkpoint, save_checkpoint};
 pub use checkpoint::{load_from_bytes, save_to_bytes};
@@ -73,6 +74,7 @@ pub use pocket::{
 pub use pool::{EnginePool, EngineWorker};
 pub use rna::{RnaStructureInput, build_rna_from_input, validate_rna_input};
 pub use structure::{AtomInput, StructureInput, atoms_to_mmcif, build_from_input};
+pub use system::{ComponentInteraction, ComponentKind, ComponentTopology, PreparedComponent, SystemInput, SystemTopology};
 pub use topology::{ProteinTopology, ResidueInfo};
 
 #[cfg(feature = "python")]

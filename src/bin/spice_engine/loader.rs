@@ -8,7 +8,8 @@ use na_seq::Element;
 use spice_engine::builder::BuildOptions;
 use spice_engine::command::{CommandSession, OpenArgs, format_metric_line, metric_canonical_name};
 use spice_engine::engine::SpiceEngine;
-use spice_engine::engine::md_core::{ComputationDevice, params::FfParamSet};
+use spice_engine::engine::md_core::ComputationDevice;
+use spice_engine::forcefield::parameters::FfParamSet;
 use spice_engine::env::EnvParams;
 use spice_engine::metrics::{Metric, MetricsData};
 use spice_engine::structure::{AtomInput, StructureInput, build_from_input, one_letter_from_resname};
@@ -193,6 +194,19 @@ pub(super) fn build_engine_from_input(
     opts.energy_minimization_tolerance = args.tolerance;
     opts.strict_incomplete_residues = args.strict_incomplete;
     opts.repair_missing_sidechains = args.repair_missing_sidechains;
+    opts.force_field = match args.force_field.as_str() {
+        "amber19" | "amber" => spice_engine::forcefield::ForceFieldSelection::Amber19,
+        "charmm36m" | "charmm" => spice_engine::forcefield::ForceFieldSelection::Charmm36m,
+        "martini3" | "martini" => spice_engine::forcefield::ForceFieldSelection::Martini3,
+        other => return Err(format!("unknown force field '{other}'")),
+    };
+    opts.water_model = match args.water_model.as_str() {
+        "opc" => spice_engine::engine::md_core::WaterModel::Opc,
+        "tip3p" => spice_engine::engine::md_core::WaterModel::Tip3p,
+        "tip4p" => spice_engine::engine::md_core::WaterModel::Tip4p,
+        "spce" | "spc/e" => spice_engine::engine::md_core::WaterModel::Spce,
+        other => return Err(format!("unknown water model '{other}'")),
+    };
     if args.box_pad_a > 0.0 {
         opts.box_padding_angstrom = args.box_pad_a;
     }

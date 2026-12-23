@@ -30,22 +30,17 @@ use na_seq::Element;
 use post_process::*;
 
 use crate::engine::md_core::util::build_adjacency_list;
-// v1.3.9 web: the candle GNN charge inference is optional. Slim builds
-// (no `inference`) still compile `update_small_mol_params` (the FF-type part)
-// but reject small-molecule charge inference honestly rather than fake it.
-#[cfg(feature = "inference")]
-use crate::engine::md_core::partial_charge_inference::infer_charge;
 
 /// See note: Only loading ones we need for small organic molecules.
-const DEF_ABCG2: &str = include_str!("../../param_data/antechamber_defs/ATOMTYPE_ABCG2.DEF");
+const DEF_ABCG2: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_ABCG2.DEF");
 // const DEF_AMBER: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_AMBER.DEF");
 // const DEF_BCC: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_BCC.DEF");
 // const DEF_GAS: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_GAS.DEF");
 // const DEF_GFF: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_GFF.DEF");
-const DEF_GFF2: &str = include_str!("../../param_data/antechamber_defs/ATOMTYPE_GFF2.DEF");
+const DEF_GFF2: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_GFF2.DEF");
 // const DEF_SYBYL: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_SYBYL.DEF");
 
-// const BCCPARM: &str = include_str!("../../param_data/antechamber_defs/BCCPARM.DAT");
+// const BCCPARM: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/BCCPARM.DAT");
 
 /// Note: We've commented out all but the ones we need for small organic molecules.
 pub struct AmberDefSet {
@@ -824,31 +819,13 @@ pub fn update_small_mol_params(
         atom.force_field_type = Some(ff_types[i].clone());
     }
 
-    #[cfg(not(feature = "inference"))]
-    {
-        // No fake success: the geostd GNN is not compiled into this build
-        // (v1.3.9 slim/wasm). Small organic molecules must bring their own
-        // charges; protein/nucleic builds — the only demo path — carry library
-        // params and never reach here.
-        let _ = (adjacency_list, gaff2, bonds);
-        Err(io::Error::other(
-            "partial-charge inference (candle geostd GNN) is not compiled into this build (feature `inference` off); supply explicit charges for small molecules.",
-        ))
+    let _ = adjacency_list;
+    let adj_list = &build_adjacency_list(atoms, bonds)
+        .map_err(|_| io::Error::other("Problem building adjacency list"))?;
+    if atoms.iter().any(|a| a.partial_charge.is_none()) {
+        return Err(io::Error::other(
+            "small-molecule partial charges must be supplied explicitly",
+        ));
     }
-    #[cfg(feature = "inference")]
-    {
-        let charge = infer_charge(atoms, bonds).map_err(|e| io::Error::other(e))?;
-
-        for (i, atom) in atoms.iter_mut().enumerate() {
-            atom.partial_charge = Some(charge[i]);
-        }
-
-        let adj_list = match adjacency_list {
-            Some(a) => a,
-            None => &build_adjacency_list(atoms, bonds)
-                .map_err(|_| io::Error::other("Problem building adjacency list"))?,
-        };
-
-        assign_missing_params(atoms, adj_list, gaff2)
-    }
+    assign_missing_params(atoms, adj_list, gaff2)
 }

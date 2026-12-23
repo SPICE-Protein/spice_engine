@@ -543,6 +543,8 @@ fn parse_open_args(args: &[String], usage: &str, cmd_name: &str) -> Result<OpenA
                     out.tolerance = v.parse().map_err(|_| format!("bad tolerance '{v}'"))?
                 }
                 "strict" | "strict_incomplete" => out.strict_incomplete = parse_bool(v)?,
+                "forcefield" | "force_field" | "ff" => out.force_field = v.to_ascii_lowercase(),
+                "water" | "water_model" => out.water_model = v.to_ascii_lowercase(),
                 "repair" | "repair_sidechains" | "repair_missing_sidechains" => {
                     out.repair_missing_sidechains = match v.to_ascii_lowercase().as_str() {
                         "auto" | "true" | "yes" | "on" => true,

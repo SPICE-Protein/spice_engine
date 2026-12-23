@@ -72,12 +72,12 @@ const NUM_EQUILIBRATION_STEPS_OTHER_SOLVENT: usize = 600;
 const DT_EQUILIBRATION: f32 = 0.0005;
 
 // We generate and use this externally, for example, when passing it to GROMACS in Molchanica.
-pub const WATER_TEMPLATE_60A: &[u8] = include_bytes!("../param_data/water_60A.water_init_template");
+pub const WATER_TEMPLATE_60A: &[u8] = include_bytes!("../../forcefield/parameters/data/solvent/water_60A.water_init_template");
 
 // Included with GROMACS. 4-point water model. 30Å per side?
-pub const WATER_TEMPLATE_TIP4: &str = include_str!("../param_data/tip4p.gro");
+pub const WATER_TEMPLATE_TIP4: &str = include_str!("../../forcefield/parameters/data/solvent/tip4p.gro");
 // We generated this using a shrinking box.
-pub const OCTANOL_WATER_TEMPLATE: &str = include_str!("../param_data/octanol_water_saturated.gro");
+pub const OCTANOL_WATER_TEMPLATE: &str = include_str!("../../forcefield/parameters/data/solvent/octanol_water_saturated.gro");
 
 /// Contains variants of templates we have built into this library. These are
 /// included in the binary of applications which use this.

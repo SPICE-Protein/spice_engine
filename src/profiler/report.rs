@@ -49,7 +49,7 @@ fn render_usage(r: &MdProfilerReport) -> Vec<String> {
         .map(|s| s.usage_line())
         .unwrap_or_else(|| format!("profiler md steps={} warmup={} temp={}", r.steps, r.warmup, r.temp_k));
     out.push(format!("  command     {line}"));
-    out.push("  full usage  profiler md [steps=100] [warmup=10] [temp=310] [pme_cache=false]".to_string());
+    out.push("  full usage  profiler md [steps=500] [warmup=50] [temp=310] [pme_cache=false]".to_string());
     out.push("              [sweep=none|skin|pme|all] [structure=path.cif]".to_string());
     out.push("              [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>]".to_string());
     out.push("  notes       profiler md profiles the loaded state in place and advances it by".to_string());

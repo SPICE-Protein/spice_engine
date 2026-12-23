@@ -885,6 +885,11 @@ fn restore_engine_and_session(
 
     state.rebuild_runtime_caches(&dev);
 
+    let topology = crate::system::SystemTopology {
+        components: vec![crate::system::ComponentTopology { id: "protein".into(), kind: crate::system::ComponentKind::Protein, molecule_index: 0, atom_indices: (0..state.solute_atom_count).collect() }],
+        atom_to_component: vec![0; state.solute_atom_count],
+        protein: Some(topology),
+    };
     let engine = SpiceEngine {
         state,
         topology,
@@ -1066,7 +1071,10 @@ mod tests {
 
         SpiceEngine {
             state,
-            topology: ProteinTopology {
+            topology: crate::system::SystemTopology {
+                components: vec![crate::system::ComponentTopology { id: "protein".into(), kind: crate::system::ComponentKind::Protein, molecule_index: 0, atom_indices: vec![0, 1] }],
+                atom_to_component: vec![0, 0],
+                protein: Some(ProteinTopology {
                 sequence: "AA".into(),
                 residues: vec![ResidueInfo {
                     seq_id: 1,
@@ -1082,6 +1090,7 @@ mod tests {
                 c_indices: vec![],
                 o_indices: vec![],
                 heavy_indices: vec![0, 1],
+                }),
             },
             env: EnvParams {
                 ph: 6.8,

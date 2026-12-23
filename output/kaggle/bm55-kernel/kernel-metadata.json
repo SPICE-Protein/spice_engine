@@ -1,0 +1,15 @@
+{
+  "id": "redelectricity123/spice-engine-bm5-5-bound-and-unbound-ppi-benchmark",
+  "title": "SPICE Engine BM5.5 Bound and Unbound PPI Benchmark",
+  "code_file": "bm55-bound-unbound-benchmark.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": false,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "redelectricity123/spice-engine-bm55"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

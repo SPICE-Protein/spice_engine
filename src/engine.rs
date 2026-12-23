@@ -12,7 +12,7 @@ use crate::env::EnvParams;
 use crate::forcefield::{
     ComputationContent, ForceAtom, ForceBuffer, ForceFieldSelection, ForceFieldSystem,
 };
-use crate::topology::ProteinTopology;
+use crate::system::SystemTopology;
 
 /// Potential energy (kcal/mol) above which the system is treated as blown up.
 const CRASH_ENERGY_KCAL: f64 = 1.0e8;
@@ -281,7 +281,7 @@ pub struct StepResult {
 #[derive(Clone)]
 pub struct SpiceEngine {
     pub state: MdState,
-    pub topology: ProteinTopology,
+    pub topology: SystemTopology,
     pub env: EnvParams,
     pub dev: ComputationDevice,
     pub dt_ps: f32,

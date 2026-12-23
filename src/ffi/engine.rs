@@ -38,10 +38,10 @@ use crate::metrics::{Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions
 use crate::structure::{AtomInput, StructureInput, build_from_input};
 
 /// Lazily loaded Amber parameter set (load once per process).
-fn param_set() -> &'static crate::engine::md_core::params::FfParamSet {
-    static PS: OnceLock<crate::engine::md_core::params::FfParamSet> = OnceLock::new();
+fn param_set() -> &'static crate::forcefield::parameters::FfParamSet {
+    static PS: OnceLock<crate::forcefield::parameters::FfParamSet> = OnceLock::new();
     PS.get_or_init(|| {
-        crate::engine::md_core::params::FfParamSet::new_amber().expect("load amber params")
+        crate::forcefield::parameters::FfParamSet::new_amber().expect("load amber params")
     })
 }
 

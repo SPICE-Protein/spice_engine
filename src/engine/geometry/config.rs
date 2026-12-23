@@ -16,7 +16,7 @@ use crate::engine::md_core::{
     integrate::Integrator,
     prep::HydrogenConstraint,
     snapshot::SnapshotHandlers,
-    solvent::{Solvent, init::SolventTemplateType},
+    solvent::{Solvent, WaterModel, init::SolventTemplateType},
     thermostat::{TAU_TEMP_DEFAULT, TEMP_DEFAULT},
 };
 
@@ -72,6 +72,8 @@ pub struct MdConfig {
     /// to set periodic boundary conditions for SPME computatations and general wrapping/min-image.
     pub sim_box: SimBoxInit,
     pub solvent: Solvent,
+    /// Water model used when `solvent` requests water. Currently OPC is implemented.
+    pub water_model: WaterModel,
     /// Prior to the first integrator step, we attempt to relax energy in the system.
     /// Use no more than this many iterations to do so. Higher can produce better results,
     /// but is slower. If None, don't relax.
@@ -159,6 +161,7 @@ impl Default for MdConfig {
             snapshot_handlers: Default::default(),
             sim_box: Default::default(),
             solvent: Default::default(),
+            water_model: Default::default(),
             max_init_relaxation_iters: Some(1_000), // todo: A/R
             // GROMACS emtol = 1000, converted to our units. This is not the same as its default
             // of 10: It's loose, for this initial energy minimization. We are converting from
@@ -384,6 +387,7 @@ impl From<MdpParams> for MdConfig {
             snapshot_handlers,
             sim_box: Default::default(),
             solvent: Default::default(),
+            water_model: Default::default(),
             max_init_relaxation_iters: def.max_init_relaxation_iters,
             energy_minimization_tolerance: def.energy_minimization_tolerance,
             neighbor_skin: def.neighbor_skin,

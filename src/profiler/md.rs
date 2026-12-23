@@ -24,7 +24,7 @@ use bio_files::MmCif;
 use crate::builder::{BuildOptions, build_system};
 use crate::engine::SpiceEngine;
 use crate::engine::md_core::ComputationDevice;
-use crate::engine::md_core::params::FfParamSet;
+use crate::forcefield::parameters::FfParamSet;
 
 use super::context::{self, HostState, MachineInfo, RunSettings, SystemParams};
 
@@ -63,8 +63,8 @@ pub struct MdProfilerArgs {
 impl Default for MdProfilerArgs {
     fn default() -> Self {
         Self {
-            steps: 100,
-            warmup: 10,
+            steps: 500,
+            warmup: 50,
             temp_k: 310.0,
             structure: None,
             skin: vec![1.0, 2.0, 3.0, 4.0],
@@ -730,6 +730,7 @@ pub fn run_md_profiler(engine: &mut SpiceEngine, args: &MdProfilerArgs) -> MdPro
                     continue;
                 }
             };
+            eng.state.cfg.overrides.dense_phase_timing = true;
             // A few warm-up steps are excluded from the sweep measurement, just
             // like the production profile's warm-up.
             let mut ok = true;
@@ -791,6 +792,7 @@ pub fn run_md_profiler(engine: &mut SpiceEngine, args: &MdProfilerArgs) -> MdPro
                 Ok(e) => e,
                 Err(_) => continue,
             };
+            eng.state.cfg.overrides.dense_phase_timing = true;
             // A few warm-up steps are excluded from the sweep measurement, just
             // like the production profile's warm-up.
             let mut ok = true;

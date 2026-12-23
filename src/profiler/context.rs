@@ -160,8 +160,6 @@ pub fn detect_machine(engine: &SpiceEngine) -> MachineInfo {
     let (cores_physical, mem_total_mb, freq_mhz) = detect_hw_facts();
     let device = match &engine.dev {
         ComputationDevice::Cpu => "CPU".to_string(),
-        #[cfg(feature = "cuda")]
-        ComputationDevice::Gpu(_) => "CUDA GPU".to_string(),
     };
     MachineInfo {
         os,

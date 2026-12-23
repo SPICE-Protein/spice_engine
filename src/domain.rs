@@ -350,7 +350,7 @@ fn build_key(e: EnvParams) -> (u32, bool, u64) {
 /// triggers a fresh build.
 fn probe_point(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     env: EnvParams,
     build_opts: &BuildOptions,
@@ -534,7 +534,7 @@ fn log_progress(msg: String, inc: bool) {
 
 fn eval_group_point(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     env: EnvParams,
     build_opts: &BuildOptions,
@@ -605,7 +605,7 @@ fn inferred_stable(env: EnvParams) -> StabilityPoint {
 /// (ascending for "above", descending for "below").
 fn bold_walk(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     envs: &[EnvParams],
     indices: &[usize],
@@ -694,7 +694,7 @@ fn bold_walk(
 /// strategy — no T-scan is wasted on a pH that cannot even build.
 pub fn scan_stability(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     grid: &EnvGrid,
     build_opts: &BuildOptions,
@@ -1093,7 +1093,7 @@ fn report_point(
 /// the boundary more tightly.
 fn probe_ray_adaptive(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     anchor: EnvParams,
     axis: Axis,
@@ -1167,7 +1167,7 @@ fn probe_ray_adaptive(
 /// ray is an independent build+simulate, so all rays run in parallel via rayon.
 pub fn scan_radial(
     dev: &crate::engine::md_core::ComputationDevice,
-    param_set: &crate::engine::md_core::params::FfParamSet,
+    param_set: &crate::forcefield::parameters::FfParamSet,
     structure: &StructureInput,
     anchor: EnvParams,
     probes: &[AxisProbe],

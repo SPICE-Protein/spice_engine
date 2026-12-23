@@ -11,6 +11,7 @@ pub mod coarse_grained;
 pub mod content;
 pub mod mapping;
 pub mod martini3;
+pub mod params;
 
 pub use amber19::{
     Amber19, Amber19Prepared, AmberAngle, AmberBond, AmberDihedral, AmberMass, AmberNonbonded,
@@ -24,6 +25,7 @@ pub use mapping::{
     MartiniResidueTopology, parse_mapping, parse_residue_topology, validate_mapping,
 };
 pub use martini3::{Martini3, Martini3Prepared};
+pub use params::{FfParamSet, ParamGeneralPaths, ProtFfChargeMap, ProtFfChargeMapSet, prepare_peptide, prepare_peptide_mmcif};
 
 // `params.rs` is intentionally kept as a migration source for now. It still
 // depends on private `dynamics` internals and is not compiled until its

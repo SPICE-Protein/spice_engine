@@ -462,7 +462,9 @@ fn find_dihedral_alts(
     };
 
     if proper {
-        // For proper dihedrals, *never* synthesize a default – just use GAFF2 matches.
+        // Proper torsions must come from GAFF2 or a molecule-specific frcmod.
+        // Never synthesize a zero-barrier term: that would silently change the
+        // Hamiltonian and make a docking fixture look MD-ready.
         return best.map(|(_, params)| params);
     }
 

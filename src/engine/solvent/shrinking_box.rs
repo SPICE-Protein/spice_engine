@@ -13,11 +13,12 @@ use lin_alg::{
     f64::{Quaternion as QuaternionF64, Vec3 as Vec3F64},
 };
 use rand::distr::Uniform;
+use crate::forcefield::parameters::FfParamSet;
 
 use crate::engine::md_core::{
     ComputationDevice, CustomSolventCount, MdConfig, MdOverrides, MdState, MolDynamics, ParamError,
     SimBox, SimBoxInit, Solvent,
-    params::FfParamSet,
+
     snapshot::{Snapshot, SnapshotHandlers},
 };
 

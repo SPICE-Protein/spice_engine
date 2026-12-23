@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use bio_files::{AtomGeneric, ChainGeneric, ResidueEnd, ResidueGeneric, ResidueType};
 use na_seq::{AminoAcid, AminoAcidGeneral, AminoAcidProtenationVariant, AtomTypeInRes, Element};
 
+use crate::forcefield::parameters::{ProtFfChargeMap, ProtFfChargeMapSet};
 use crate::engine::md_core::{
     ParamError,
     add_hydrogens::{
@@ -24,7 +25,6 @@ use crate::engine::md_core::{
             standard_allowed_at_ph, variant_allowed_at_ph,
         },
     },
-    params::{ProtFfChargeMap, ProtFfChargeMapSet},
 };
 
 pub(crate) mod add_hydrogens_2;

@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use crate::engine::md_core::ComputationDevice;
-use crate::engine::md_core::params::FfParamSet;
+use crate::forcefield::parameters::FfParamSet;
 use bio_files::{AtomGeneric, ChainGeneric, MmCif, ResidueEnd, ResidueGeneric, ResidueType};
 use na_seq::{AtomTypeInRes, Element};
 

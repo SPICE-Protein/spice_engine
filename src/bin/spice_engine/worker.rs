@@ -7,7 +7,7 @@ use spice_engine::command::{
     CallbackAction, CommandReport, CommandSession, OpenArgs, RuntimeEvent, expand_vars, split_semicolons,
 };
 use spice_engine::engine::SpiceEngine;
-use spice_engine::engine::md_core::params::FfParamSet;
+use spice_engine::forcefield::parameters::FfParamSet;
 use spice_engine::metrics::Metric;
 
 use super::loader::{

@@ -40,8 +40,6 @@ serde_json = "1.0"
 bincode = "2.0.1"
 bio_apis = { version = "0.2.5", optional = true }
 mcubes = "0.1.7"
-# Optional: the geostd charge GNN (partial_charge_inference). The wasm build
-# drops candle (and its getrandom-on-wasm compile error + 1.6 MB model).
 candle-core = { version = "0.9.1", optional = true }
 candle-nn = { version = "0.9.1", optional = true }
 lazy_static = "1.5.0"
@@ -75,10 +73,9 @@ rand_distr = { version = "0.6.0", default-features = false, features = ["std"] }
 default = ["inference", "network", "heavy-forcefields"]
 # Build the Python extension (maturin passes `--features python`).
 python = ["dep:pyo3", "dep:numpy", "dock"]
-# geostd small-molecule charge inference (candle GNN + 1.6 MB model).
-inference = ["dep:candle-core", "dep:candle-nn"]
 # Download-by-ID helpers (bio_apis direct use + bio_files' network chain).
 network = ["dep:bio_apis", "bio_files/network"]
+inference = ["dep:candle-core", "dep:candle-nn"]
 # Browser boundary: extern "C" API in `src/web.rs`. Build with
 # `--no-default-features --features web --target wasm32-unknown-unknown`.
 web = []
@@ -114,5 +111,5 @@ members = ["crates/ewald", "crates/bio_files", "crates/spice-wasm-contract", "cr
 default-members = ["."]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cuda", "encode", "vkfft", "cufft"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("encode", "vkfft", "cufft"))'] }
 

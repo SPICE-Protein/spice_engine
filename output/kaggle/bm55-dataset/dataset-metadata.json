@@ -1,0 +1,10 @@
+{
+  "title": "SPICE Engine BM5.5 PPI Benchmark Data",
+  "id": "redelectricity123/spice-engine-bm55",
+  "licenses": [
+    {
+      "name": "CC0-1.0"
+    }
+  ],
+  "description": "BM5.5 bound constituent CIF subset and BM5.5 bound/unbound constituent PDB archive used by SPICE Engine PPI docking benchmarks."
+}

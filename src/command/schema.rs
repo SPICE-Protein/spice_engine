@@ -239,7 +239,9 @@ pub fn builtin_command_schema() -> CommandSchema {
     let specs = [
         CommandSpec::new("open", "Load and prepare a PDB or mmCIF structure")
             .argument(CommandArgument::positional("path", CommandValueType::Path, "Input structure path"))
-            .argument(CommandArgument::option("repair", CommandValueType::Enum, "Missing sidechain policy").with_choices(["auto", "none"])),
+            .argument(CommandArgument::option("repair", CommandValueType::Enum, "Missing sidechain policy").with_choices(["auto", "none"]))
+            .argument(CommandArgument::option("forcefield", CommandValueType::Enum, "MD force-field family").with_choices(["amber19", "charmm36m", "martini3"]))
+            .argument(CommandArgument::option("water", CommandValueType::Enum, "Rigid water model").with_choices(["opc", "tip3p", "tip4p", "spce"])), 
         CommandSpec::new("open_pdb", "Download and prepare a structure from RCSB PDB").alias("open-pdb"),
         CommandSpec::new("equilibrate", "Run a temperature equilibration protocol"),
         CommandSpec::new("run", "Advance the simulation").argument(CommandArgument::option("steps", CommandValueType::Integer, "Number of steps")),

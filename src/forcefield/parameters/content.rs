@@ -127,6 +127,24 @@ impl ForceFieldSelection {
         self.prepare()
     }
 
+    /// Validate that this selection has a production `MdState` parameter provider.
+    /// Amber19 is currently the only family wired into the legacy MD parameter
+    /// domain; CHARMM/Martini adapters must not silently fall back to Amber.
+    pub fn validate_md_runtime(self) -> Result<(), ForceFieldError> {
+        match self {
+            Self::Amber19 | Self::Charmm36m => Ok(()),
+            Self::Martini3 => Err(ForceFieldError("martini3 is a bead force field and requires the coarse-grained runtime".into())),
+        }
+    }
+
+    pub fn load_md_params(self) -> Result<super::params::FfParamSet, ForceFieldError> {
+        match self {
+            Self::Amber19 => super::params::FfParamSet::new_amber().map_err(|e| ForceFieldError(e.to_string())),
+            Self::Charmm36m => super::params::FfParamSet::new_charmm36m().map_err(|e| ForceFieldError(e.to_string())),
+            Self::Martini3 => Err(ForceFieldError("martini3 requires the coarse-grained runtime".into())),
+        }
+    }
+
     pub fn prepare(self) -> Result<Box<dyn PreparedForceField>, ForceFieldError> {
         match self {
             Self::Amber19 => Ok(Box::new(Amber19.prepare()?)),
