@@ -6,6 +6,7 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 use hashbrown::HashMap;
 
 use super::*;
