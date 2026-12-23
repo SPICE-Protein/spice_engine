@@ -638,6 +638,12 @@ pub struct MdOverrides {
     /// Take snapshots during the energy minimization phase. (Not solvent equilibration)
     /// This can be used to visually QC this process.
     pub snapshots_during_energy_min: bool,
+    /// Runtime water kernel policy; `None` uses the architecture default.
+    pub water_simd: Option<bool>,
+    /// Runtime water-water SIMD policy; `None` follows water_simd/architecture default.
+    pub water_ww_simd: Option<bool>,
+    /// Use sparse WW force accumulation instead of dense worker accumulators.
+    pub water_ww_sparse: bool,
 }
 
 #[derive(Debug, Clone, Default)]

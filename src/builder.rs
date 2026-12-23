@@ -23,6 +23,9 @@ pub struct BuildOptions {
     pub force_field: ForceFieldSelection,
     /// Explicit rigid water model used for solvent insertion and kernels.
     pub water_model: crate::engine::md_core::WaterModel,
+    pub water_simd: Option<bool>,
+    pub water_ww_simd: Option<bool>,
+    pub water_ww_sparse: bool,
     /// Box padding (Å) around the solute.
     pub box_padding_angstrom: f32,
     /// SPME reciprocal mesh spacing in Å. Smaller values improve reciprocal
@@ -85,7 +88,10 @@ impl Default for BuildOptions {
             env: EnvParams::default(),
             computation_content: ComputationContent::Protein,
             force_field: ForceFieldSelection::Amber19,
-            water_model: crate::engine::md_core::WaterModel::default(),            box_padding_angstrom: 10.0,
+            water_model: crate::engine::md_core::WaterModel::default(),
+            water_simd: None,
+            water_ww_simd: None,
+            water_ww_sparse: false,            box_padding_angstrom: 10.0,
             spme_mesh_spacing: 1.0,
             spme_alpha: 0.26,
             neighbor_skin: 2.0,
@@ -188,6 +194,7 @@ fn md_config(opts: &BuildOptions) -> MdConfig {
         cosolvents: opts.cosolvents.clone(), salts: opts.salts.clone(), divalent_salts: vec![],
         recenter_sim_box: false,
         snapshot_handlers: crate::engine::md_core::snapshot::SnapshotHandlers::none(),
+        overrides: crate::engine::md_core::MdOverrides { water_simd: opts.water_simd, water_ww_simd: opts.water_ww_simd, water_ww_sparse: opts.water_ww_sparse, ..Default::default() },
         ..Default::default()
     }
 }

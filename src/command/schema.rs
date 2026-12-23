@@ -264,6 +264,7 @@ pub fn builtin_command_schema() -> CommandSchema {
         CommandSpec::new("select", "Resolve an atom selection expression")
             .argument(CommandArgument::positional("expression", CommandValueType::Selection, "Selection expression")),
         CommandSpec::new("profiler", "Run a performance profiler").alias("profile"),
+        CommandSpec::new("benchmark", "Benchmark MD settings and print a recommended .secs script").alias("bench"),
         CommandSpec::new("dock", "Run small molecule docking"),
         CommandSpec::new("dock_ppi", "Run protein-protein docking"),
         CommandSpec::new("ppi_router", "Inspect or configure the PPI router"),

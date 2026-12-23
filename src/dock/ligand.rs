@@ -551,6 +551,7 @@ impl Ligand {
     pub fn num_atoms(&self) -> usize {
         self.atoms.len()
     }
+    pub(crate) fn num_frames(&self) -> usize { self.frames.len() }
     pub fn dof(&self) -> usize {
         6 + self.n_tors
     }
@@ -632,6 +633,15 @@ impl Ligand {
         let m = self.frames.len();
         let mut force = vec![[0.0; 3]; m];
         let mut torque = vec![[0.0; 3]; m];
+        self.derivative_into(st, out, &mut force, &mut torque);
+    }
+
+    /// Convert atom gradients using caller-owned frame scratch buffers.
+    pub fn derivative_into(&self, st: &State, out: &mut [f64], force: &mut [[f64; 3]], torque: &mut [[f64; 3]]) {
+        let m = self.frames.len();
+        debug_assert!(force.len() >= m && torque.len() >= m);
+        for x in &mut force[..m] { *x = [0.0; 3]; }
+        for x in &mut torque[..m] { *x = [0.0; 3]; }
         for (fi, f) in self.frames.iter().enumerate() {
             for &i in &f.atoms {
                 force[fi] = add(force[fi], st.grad[i]);

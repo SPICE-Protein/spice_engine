@@ -87,6 +87,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Free runner disk before sdist
+        run: |
+          # v1.5.0 vendors large workspace crates and the default runner can
+          # retain several GB of toolchains/caches before maturin starts.
+          rm -rf target build
+          rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          df -h
       - name: Build sdist
         run: |
           python -m pip install 'maturin>=1.0,<2.0'

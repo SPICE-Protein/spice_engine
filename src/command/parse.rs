@@ -489,6 +489,16 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
                 "quiet" => {
                     out.md.quiet = parse_bool(v)?;
                 }
+                "water_simd" | "water" => {
+                    let mode = v.to_ascii_lowercase();
+                    if !matches!(mode.as_str(), "auto" | "on" | "off") { return Err("water_simd must be auto|on|off".into()); }
+                    out.md.water_simd = mode;
+                }
+                "water_ww_accumulator" | "ww_accumulator" => {
+                    let mode = v.to_ascii_lowercase();
+                    if !matches!(mode.as_str(), "dense" | "sparse") { return Err("water_ww_accumulator must be dense|sparse".into()); }
+                    out.md.water_ww_accumulator = mode;
+                }
                 other => return Err(format!("unknown profiler md option '{other}'")),
             }
         } else if !target_set {
@@ -840,6 +850,12 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         }
 
         "profiler" | "profile" => parse_profiler_args(args),
+        "benchmark" | "bench" => {
+            let mut v = vec!["md".to_string()];
+            v.extend(args.iter().cloned());
+            let cmd = parse_profiler_args(&v)?;
+            match cmd { EngineCommand::Profiler(args) => Ok(EngineCommand::Benchmark(args)), _ => unreachable!() }
+        },
 
         "analyze" => {
             let name = args.first().ok_or("usage: analyze <name> [selection=...] [key=value ...]")?.clone();

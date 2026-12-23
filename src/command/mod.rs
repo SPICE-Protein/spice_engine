@@ -428,6 +428,7 @@ pub enum EngineCommand {
     Measure(Vec<Metric>),
     Pockets(PocketsArgs),
     Profiler(ProfilerArgs),
+    Benchmark(ProfilerArgs),
     Dock(DockArgs),
     DockPpi(DockPpiArgs),
     Fep(FepArgs),

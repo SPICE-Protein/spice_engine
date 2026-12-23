@@ -6,6 +6,7 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::cell::RefCell;
+use hashbrown::HashMap;
 
 use super::*;
 use lin_alg::f32::Vec3;
@@ -321,10 +322,12 @@ pub(super) fn eval_water_batches(
     spme_alpha: f32,
     coulomb_cutoff: f32,
     lj_cutoff: f32,
+    water_ww_sparse: bool,
 ) -> (Vec<Vec3F64>, Vec<ForcesOnWaterMol>, f64, f64) {
     let n_std = atoms_std.len();
     let n_wat = water.len();
     let n_ww = water_water_simd_pairs.len();
+    let sparse_ww = water_ww_sparse && water_simd_pairs.is_empty();
     let total_jobs = n_ww + water_simd_pairs.len();
     if total_jobs == 0 {
         // Empty streams (unsolvated systems, or an architecture where
@@ -346,10 +349,15 @@ pub(super) fn eval_water_batches(
         let (mut f_std, mut f_wat) =
             WATER_BATCH_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
         f_std.clear();
-        f_std.resize(n_std, Vec3F64::new_zero());
+        // WW-only experiments do not touch solute forces. Avoid zeroing a
+        // per-worker solute accumulator in that mode; this also keeps the
+        // specialized WW path honest when WS SIMD is disabled independently.
+        if !water_simd_pairs.is_empty() {
+            f_std.resize(n_std, Vec3F64::new_zero());
+        }
         f_wat.clear();
-        f_wat.resize(n_wat, ForcesOnWaterMol::default());
-        (f_std, f_wat, 0.0f64, 0.0f64)
+        if !sparse_ww { f_wat.resize(n_wat, ForcesOnWaterMol::default()); }
+        (f_std, f_wat, HashMap::<usize, ForcesOnWaterMol>::with_capacity(n_ww.min(n_wat)), 0.0f64, 0.0f64)
     };
 
     // Fold-state cost is dominated by the dense per-state accumulator
@@ -368,7 +376,7 @@ pub(super) fn eval_water_batches(
         .with_min_len(min_len)
         .fold(
             zeroed,
-            |(mut f_std, mut f_wat, mut virial, mut energy), job| {
+            |(mut f_std, mut f_wat, mut sparse, mut virial, mut energy), job| {
                 if job < n_ww {
                     let batch = &water_water_simd_pairs[job];
                     let lanes = batch.eval(
@@ -381,12 +389,12 @@ pub(super) fn eval_water_batches(
                         O_EPS,
                     );
                     for (lane, (&a, &b)) in lanes.iter().zip(batch.a.iter().zip(batch.b.iter())) {
-                        let fa = &mut f_wat[a as usize];
+                        let fa = if sparse_ww { sparse.entry(a as usize).or_default() } else { f_wat.get_mut(a as usize).unwrap() };
                         fa.f_o += Vec3F64::from(lane.a_o);
                         fa.f_m += Vec3F64::from(lane.a_m);
                         fa.f_h0 += Vec3F64::from(lane.a_h0);
                         fa.f_h1 += Vec3F64::from(lane.a_h1);
-                        let fb = &mut f_wat[b as usize];
+                        let fb = if sparse_ww { sparse.entry(b as usize).or_default() } else { f_wat.get_mut(b as usize).unwrap() };
                         fb.f_o += Vec3F64::from(lane.b_o);
                         fb.f_m += Vec3F64::from(lane.b_m);
                         fb.f_h0 += Vec3F64::from(lane.b_h0);
@@ -417,20 +425,19 @@ pub(super) fn eval_water_batches(
                         virial += lane.virial as f64;
                     }
                 }
-                (f_std, f_wat, virial, energy)
+                (f_std, f_wat, sparse, virial, energy)
             },
         )
         .reduce(
             zeroed,
-            |(mut a_std, mut a_wat, a_v, a_e), (mut b_std, mut b_wat, b_v, b_e)| {
+            |(mut a_std, mut a_wat, mut a_sparse, a_v, a_e), (mut b_std, mut b_wat, b_sparse, b_v, b_e)| {
                 for (x, y) in a_std.iter_mut().zip(b_std.iter()) {
                     *x += *y;
                 }
-                for (x, y) in a_wat.iter_mut().zip(b_wat.iter()) {
-                    x.f_o += y.f_o;
-                    x.f_m += y.f_m;
-                    x.f_h0 += y.f_h0;
-                    x.f_h1 += y.f_h1;
+                if sparse_ww {
+                    for (idx, y) in b_sparse { let x = a_sparse.entry(idx).or_default(); x.f_o += y.f_o; x.f_m += y.f_m; x.f_h0 += y.f_h0; x.f_h1 += y.f_h1; }
+                } else {
+                    for (x, y) in a_wat.iter_mut().zip(b_wat.iter()) { x.f_o += y.f_o; x.f_m += y.f_m; x.f_h0 += y.f_h0; x.f_h1 += y.f_h1; }
                 }
                 WATER_BATCH_SCRATCH.with(|c| {
                     let mut s = c.borrow_mut();
@@ -441,9 +448,12 @@ pub(super) fn eval_water_batches(
                         std::mem::swap(&mut s.1, &mut b_wat);
                     }
                 });
-                (a_std, a_wat, a_v + b_v, a_e + b_e)
+                (a_std, a_wat, a_sparse, a_v + b_v, a_e + b_e)
             },
         );
+    let (result_std, mut result_wat, sparse, result_v, result_e) = result;
+    if sparse_ww { for (idx, f) in sparse { result_wat.resize_with(idx + 1, Default::default); result_wat[idx] = f; } }
+    let result = (result_std, result_wat, result_v, result_e);
     let t_fold = t_fold0.elapsed();
     WATER_SITES_SCRATCH.with(|c| *c.borrow_mut() = std::mem::take(&mut sites.data));
     if timed {

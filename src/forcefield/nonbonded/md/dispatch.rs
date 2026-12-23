@@ -411,6 +411,7 @@ pub(super) fn calc_force_cpu_dispatch(
         spme_alpha,
         coulomb_cutoff,
         lj_cutoff,
+        overrides.water_ww_sparse,
     );
     let max_cutoff_sq = coulomb_cutoff.max(lj_cutoff).powi(2);
     let accum = eval_std_simd_chunks(
@@ -528,6 +529,7 @@ pub(super) fn calc_force_cpu_dispatch_arm_lj(
         spme_alpha,
         coulomb_cutoff,
         lj_cutoff,
+        overrides.water_ww_sparse,
     );
     let accum = eval_std_simd_chunks(
         simd_pairs,

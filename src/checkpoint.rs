@@ -689,6 +689,9 @@ fn restore_engine_and_session(
             snapshots_during_energy_min: ob[8],
             // Timing-only diagnostic; never persisted, off on restore.
             dense_phase_timing: false,
+            water_simd: None,
+            water_ww_simd: None,
+            water_ww_sparse: false,
         },
         ..Default::default()
     };

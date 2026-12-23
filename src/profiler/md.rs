@@ -58,6 +58,10 @@ pub struct MdProfilerArgs {
     /// Accepted for compatibility with future verbosity switches; the
     /// profiler currently always records the full report.
     pub quiet: bool,
+    /// Water execution policy for benchmark A/B: auto, on, or off.
+    pub water_simd: String,
+    /// Water-water accumulator policy: dense or sparse.
+    pub water_ww_accumulator: String,
 }
 
 impl Default for MdProfilerArgs {
@@ -73,6 +77,8 @@ impl Default for MdProfilerArgs {
             no_sweep: false,
             pme_cache: false,
             quiet: false,
+            water_simd: "auto".into(),
+            water_ww_accumulator: "dense".into(),
         }
     }
 }

@@ -378,6 +378,7 @@ impl CommandSession {
                 Ok(r)
             }
             EngineCommand::Profiler(args) => execute_profiler(self, engine, args),
+        EngineCommand::Benchmark(args) => execute_benchmark(self, engine, args),
             EngineCommand::Analyze { name, selection, arguments } => {
                 let pairs: Vec<(&str, &str)> = arguments.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
                 let result = self.analyzers.run(engine, name, selection.as_deref(), &pairs)?;
@@ -712,20 +713,78 @@ impl CommandSession {
 }
 
 
+fn execute_benchmark(session: &mut CommandSession, engine: &mut SpiceEngine, args: &crate::command::ProfilerArgs) -> Result<CommandReport, String> {
+    let candidates = [("auto", "dense"), ("off", "dense"), ("off", "sparse"), ("on", "dense"), ("on", "sparse")];
+    let mut best: Option<(&str, &str, f64, crate::profiler::MdProfilerReport)> = None;
+    for &(water, accum) in &candidates {
+        let mut trial = engine.clone();
+        let mut md = args.md.clone();
+        md.no_sweep = true;
+        md.steps = md.steps.min(40).max(10);
+        md.warmup = md.warmup.min(10);
+        md.water_simd = water.into();
+        md.water_ww_accumulator = accum.into();
+        unsafe {
+            if water == "off" { std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1"); } else if water == "on" { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::set_var("SPICE_FORCE_WATER_SIMD", "1"); } else { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::remove_var("SPICE_FORCE_WATER_SIMD"); }
+            if accum == "sparse" { std::env::set_var("SPICE_WATER_WW_SPARSE", "1"); } else { std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
+        }
+        let report = crate::profiler::run_md_profiler(&mut trial, &md);
+        if report.crashed.is_none() && best.as_ref().map_or(true, |b| report.wall_mean_ms < b.2) { best = Some((water, accum, report.wall_mean_ms, report)); }
+    }
+    unsafe { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::remove_var("SPICE_FORCE_WATER_SIMD"); std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
+    let Some((water, accum, trial_ms, _)) = best else { return Err("all benchmark candidates crashed".into()); };
+    let mut selected = args.clone();
+    selected.target = "benchmark".into();
+    selected.md.water_simd = water.into();
+    selected.md.water_ww_accumulator = accum.into();
+    let report = crate::profiler::run_md_profiler(engine, &selected.md);
+    let skin = report.skin_sweep.iter().min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0).unwrap_or(2.0);
+    let pme = report.pme_sweep.iter().min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    let (spacing, alpha) = pme.map(|x| (x.0, x.1)).unwrap_or((1.0, 0.26));
+    let mut logs: Vec<String> = report.to_text().lines().map(String::from).collect();
+    logs.push("=== benchmark recommended .secs ===".into());
+    logs.push(format!("# fastest water candidate: {trial_ms:.3} ms/step"));
+    logs.push(format!("# selected: skin={skin:.2} pme_spacing={spacing:.2} pme_alpha={alpha:.3} water_simd={water} ww_accumulator={accum}"));
+    logs.push(format!("# export: set SPICE_WATER_WW_SPARSE={} ; open <structure.cif> forcefield=amber19 water=opc", if accum == "sparse" { "1" } else { "0" }));
+    logs.push(format!("profiler md steps={} warmup={} sweep=none water_simd={water} water_ww_accumulator={accum}", selected.md.steps, selected.md.warmup));
+    let mut out = session.report_with_logs(engine, logs);
+    out.profiler_report = Some(report);
+    Ok(out)
+}
+
 fn execute_profiler(
     session: &mut CommandSession,
     engine: &mut SpiceEngine,
     args: &crate::command::ProfilerArgs,
 ) -> Result<CommandReport, String> {
     match args.target.as_str() {
-        "md" => {
+        "md" | "benchmark" => {
+            let old_ww = std::env::var_os("SPICE_WATER_WW_SPARSE");
+            // The command executor is single-threaded with respect to process
+            // configuration; restore every temporary benchmark override below.
+            unsafe {
+                if args.md.water_ww_accumulator == "sparse" { std::env::set_var("SPICE_WATER_WW_SPARSE", "1"); } else { std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
+                if args.md.water_simd == "off" { std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1"); } else if args.md.water_simd == "on" { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::set_var("SPICE_FORCE_WATER_SIMD", "1"); }
+            }
             let report = crate::profiler::run_md_profiler(engine, &args.md);
+            unsafe { match old_ww { Some(v) => std::env::set_var("SPICE_WATER_WW_SPARSE", v), None => std::env::remove_var("SPICE_WATER_WW_SPARSE") } };
 
             // Pretty human-facing report (machine, host state, system params,
             // usage, timing, phase chart, step classes, layout, sweeps). The
             // machine-readable key=value lines stay available through
             // `CommandReport.profiler.to_lines()` / `to_kv_lines()`.
             let mut logs: Vec<String> = report.to_text().lines().map(String::from).collect();
+            if args.target == "benchmark" || args.target == "md" && false {
+                let skin = report.skin_sweep.iter().min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0).unwrap_or(2.0);
+                let pme = report.pme_sweep.iter().min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+                let (spacing, alpha) = pme.map(|x| (x.0, x.1)).unwrap_or((1.0, 0.26));
+                logs.push("=== benchmark recommended .secs ===".into());
+                logs.push(format!("# selected by profiler: skin={skin:.2} pme_spacing={spacing:.2} pme_alpha={alpha:.3} water_simd={} ww_accumulator={}", args.md.water_simd, args.md.water_ww_accumulator));
+                logs.push(format!("set skin {skin:.3}"));
+                logs.push(format!("# Apply these at build time: open <structure.cif> box_pad=10 forcefield=amber19 water=opc"));
+                logs.push(format!("profiler md steps={} warmup={} sweep=none", args.md.steps, args.md.warmup));
+                logs.push("# Optional A/B: water_simd=auto|on|off water_ww_accumulator=dense|sparse".into());
+            }
             if report.crashed.is_some() {
                 logs.push("WARNING: profiler stopped early because the simulation crashed".into());
             }

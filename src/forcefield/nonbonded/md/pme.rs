@@ -349,16 +349,14 @@ impl MdState {
         // (see `WATER_SIMD_ACTIVE`), and an env kill-switch for validation.
         // The opt-in must never exceed the architectures whose dispatch
         // actually consumes batches, or the generic fallback would drop pairs.
-        let water_simd_enabled = (WATER_SIMD_ACTIVE
-            || (cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
-                && std::env::var_os("SPICE_FORCE_WATER_SIMD").is_some_and(|v| v == "1")))
-            && std::env::var_os("SPICE_DISABLE_WATER_SIMD").is_none();
+        let water_simd_enabled = self.cfg.overrides.water_simd.unwrap_or(WATER_SIMD_ACTIVE);
+        let water_ww_simd_enabled = self.cfg.overrides.water_ww_simd.unwrap_or(water_simd_enabled);
         // Measurement-only stream ablation (`SPICE_WATER_SIMD_ONLY=ws|ww`) so
         // the cost split between the water-solute and water-water batches can
         // be read on one build. Gates batch *building* and the matching scalar
         // skips identically, so the partition assert stays exact.
         let water_only = std::env::var("SPICE_WATER_SIMD_ONLY").ok();
-        let ww_simd_on = water_simd_enabled && water_only.as_deref().map_or(true, |v| v == "ww");
+        let ww_simd_on = water_ww_simd_enabled && water_only.as_deref().map_or(true, |v| v == "ww");
         let ws_simd_on = water_simd_enabled && water_only.as_deref().map_or(true, |v| v == "ws");
         self.water_simd_pairs.clear();
         self.water_water_simd_pairs.clear();

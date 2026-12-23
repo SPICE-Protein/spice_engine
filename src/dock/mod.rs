@@ -61,6 +61,7 @@ pub use scoring::{Precalc, ScoringKind};
 
 use math::Vec3;
 use search::*;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct DockConfig {
@@ -285,20 +286,102 @@ fn relax_pb_clash(
     }
 }
 
+/// Detailed timing and workload counters for one ligand docking run.
+#[derive(Clone, Debug, Default)]
+pub struct DockProfilerReport {
+    pub total: Duration,
+    pub setup: Duration,
+    pub grid_build: Duration,
+    pub search: Duration,
+    pub merge: Duration,
+    pub refine: Duration,
+    pub final_scoring: Duration,
+    pub receptor_atoms: usize,
+    pub ligand_atoms: usize,
+    pub ligand_dof: usize,
+    pub exhaustiveness: usize,
+    pub grid_points: usize,
+    pub raw_outputs: usize,
+    pub merged_outputs: usize,
+    pub refined_outputs: usize,
+    pub returned_poses: usize,
+    pub global_steps: usize,
+    pub accepted_steps: usize,
+    pub local_calls: usize,
+    pub objective_evals: usize,
+    pub local_search_ms: f64,
+    pub objective_set_ms: f64,
+    pub objective_receptor_ms: f64,
+    pub objective_pairs_ms: f64,
+    pub objective_derivative_ms: f64,
+}
+
+impl DockProfilerReport {
+    pub fn total_ms(&self) -> f64 { self.total.as_secs_f64() * 1000.0 }
+    pub fn to_lines(&self) -> Vec<String> {
+        vec![
+            format!("dock_total_ms={:.3}", self.total_ms()),
+            format!("dock_setup_ms={:.3}", self.setup.as_secs_f64() * 1000.0),
+            format!("dock_grid_ms={:.3}", self.grid_build.as_secs_f64() * 1000.0),
+            format!("dock_search_ms={:.3}", self.search.as_secs_f64() * 1000.0),
+            format!("dock_merge_ms={:.3}", self.merge.as_secs_f64() * 1000.0),
+            format!("dock_refine_ms={:.3}", self.refine.as_secs_f64() * 1000.0),
+            format!("dock_final_scoring_ms={:.3}", self.final_scoring.as_secs_f64() * 1000.0),
+            format!("dock_receptor_atoms={}", self.receptor_atoms),
+            format!("dock_ligand_atoms={}", self.ligand_atoms),
+            format!("dock_ligand_dof={}", self.ligand_dof),
+            format!("dock_grid_points={}", self.grid_points),
+            format!("dock_raw_outputs={}", self.raw_outputs),
+            format!("dock_merged_outputs={}", self.merged_outputs),
+            format!("dock_returned_poses={}", self.returned_poses),
+            format!("dock_global_steps={}", self.global_steps),
+            format!("dock_accepted_steps={}", self.accepted_steps),
+            format!("dock_local_calls={}", self.local_calls),
+            format!("dock_objective_evals={}", self.objective_evals),
+            format!("dock_local_search_ms={:.3}", self.local_search_ms),
+            format!("dock_objective_set_ms={:.3}", self.objective_set_ms),
+            format!("dock_objective_receptor_ms={:.3}", self.objective_receptor_ms),
+            format!("dock_objective_pairs_ms={:.3}", self.objective_pairs_ms),
+            format!("dock_objective_derivative_ms={:.3}", self.objective_derivative_ms),
+        ]
+    }
+}
+
 /// Run a docking search and return poses sorted best-first.
 pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
+    dock_with_profiler(rec, lig, cfg, None)
+}
+
+/// Run docking and collect phase timings from the production path.
+pub fn dock_profiled(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> (Vec<Pose>, DockProfilerReport) {
+    let mut report = DockProfilerReport::default();
+    let poses = dock_with_profiler(rec, lig, cfg, Some(&mut report));
+    (poses, report)
+}
+
+fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report: Option<&mut DockProfilerReport>) -> Vec<Pose> {
+    let total_start = Instant::now();
+    if let Some(r) = report.as_deref_mut() {
+        r.receptor_atoms = rec.atoms.len();
+        r.ligand_atoms = lig.num_atoms();
+        r.ligand_dof = lig.dof();
+        r.exhaustiveness = cfg.exhaustiveness;
+    }
+    let setup_start = Instant::now();
     let kind = cfg.scoring;
     let dims = GridDims::new(cfg.center, cfg.size, cfg.granularity);
     let n_mov = lig.num_atoms();
     let mov_keys = &lig.keys[..n_mov];
     let pairs = PairSet::new(lig, kind);
+    let setup_time = setup_start.elapsed();
 
     let precalc = (kind != ScoringKind::Ad42).then(|| Precalc::new_scaled(kind, cfg.vdw_scale));
+    let grid_start = Instant::now();
     let grids: Box<dyn Inter> = match &precalc {
         Some(p) => Box::new(GridMaps::build(rec, &dims, p, mov_keys)),
         None => Box::new(Ad4Maps::build_scaled(rec, &dims, mov_keys, cfg.vdw_scale)),
     };
-
+    let grid_time = grid_start.elapsed();
     // Vina's heuristic search budget (`Vina::global_search`).
     let heuristic = n_mov + 10 * lig.dof();
     let prm = McParams {
@@ -310,52 +393,58 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
         num_saved: cfg.num_poses,
         amplitude: 2.0,
         max_evals: 0,
+        profile_timing: report.is_some(),
     };
 
     let collect_samples = cfg.dump_features.is_some();
-    let runs: Vec<(Vec<Output>, Vec<Output>)> = (0..cfg.exhaustiveness.max(1))
+    let search_start = Instant::now();
+    let runs: Vec<(Vec<Output>, Vec<Output>, SearchStats)> = (0..cfg.exhaustiveness.max(1))
         .into_par_iter()
         .map(|task| {
             let mut rng = StdRng::seed_from_u64(
                 cfg.seed.wrapping_mul(0x9E37_79B9).wrapping_add(task as u64),
             );
-            if collect_samples {
-                monte_carlo_with_samples(
-                    lig,
-                    &pairs,
-                    grids.as_ref(),
-                    dims.corner1(),
-                    dims.corner2(),
-                    &prm,
-                    &mut rng,
-                )
-            } else {
-                (
-                    monte_carlo(
-                        lig,
-                        &pairs,
-                        grids.as_ref(),
-                        dims.corner1(),
-                        dims.corner2(),
-                        &prm,
-                        &mut rng,
-                    ),
-                    Vec::new(),
-                )
-            }
+            let (out, samples, stats) = monte_carlo_with_stats(
+                lig, &pairs, grids.as_ref(), dims.corner1(), dims.corner2(), &prm, &mut rng,
+            );
+            (out, if collect_samples { samples } else { Vec::new() }, stats)
         })
         .collect();
+    let search_time = search_start.elapsed();
 
+    let merge_start = Instant::now();
+    let raw_outputs = runs.iter().map(|(o, _, _)| o.len()).sum();
+    let search_stats: Vec<SearchStats> = runs.iter().map(|(_, _, s)| s.clone()).collect();
     let mut merged: Vec<Output> = Vec::new();
     let mut sampled: Vec<Output> = Vec::new();
-    for (out, samples) in runs {
+    for (out, samples, _) in runs {
         for o in out {
             add_to_output(&mut merged, o, cfg.min_rmsd, cfg.num_poses);
         }
         sampled.extend(samples);
     }
 
+    let merge_time = merge_start.elapsed();
+    if let Some(r) = report.as_deref_mut() {
+        r.setup = setup_time;
+        r.grid_build = grid_time;
+        r.search = search_time;
+        r.merge = merge_time;
+        r.raw_outputs = raw_outputs;
+        r.merged_outputs = merged.len();
+        r.global_steps = search_stats.iter().map(|s| s.global_steps).sum();
+        r.accepted_steps = search_stats.iter().map(|s| s.accepted_steps).sum();
+        r.local_calls = search_stats.iter().map(|s| s.local_calls).sum();
+        r.objective_evals = search_stats.iter().map(|s| s.objective_evals).sum();
+        r.local_search_ms = search_stats.iter().map(|s| s.local_time.as_secs_f64() * 1000.0).sum();
+        r.objective_set_ms = search_stats.iter().map(|s| s.objective_set.as_secs_f64() * 1000.0).sum();
+        r.objective_receptor_ms = search_stats.iter().map(|s| s.objective_receptor.as_secs_f64() * 1000.0).sum();
+        r.objective_pairs_ms = search_stats.iter().map(|s| s.objective_pairs.as_secs_f64() * 1000.0).sum();
+        r.objective_derivative_ms = search_stats.iter().map(|s| s.objective_derivative.as_secs_f64() * 1000.0).sum();
+    }
+
     // Refine against the exact receptor with an escalating out-of-box slope (Vina family only).
+    let refine_start = Instant::now();
     let mut st = lig.new_state();
     let direct = precalc.as_ref().map(|p| DirectInter::new(rec, dims.clone(), p, 1e6));
     let refine = !cfg.no_refine && direct.is_some();
@@ -378,6 +467,7 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
             }
         }
     }
+    let refine_time = refine_start.elapsed();
     let final_inter: &dyn Inter = if refine { direct.as_ref().unwrap() } else { grids.as_ref() };
 
     struct Scored {
@@ -386,6 +476,7 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
         intra: f64,
         coords: Vec<Vec3>,
     }
+    let final_start = Instant::now();
     let nl = lig.n_ligand;
     let mut scored: Vec<Scored> = merged
         .iter()
@@ -516,5 +607,13 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
         }
     }
 
+    if let Some(r) = report.as_deref_mut() {
+        r.refine = refine_time;
+        r.final_scoring = final_start.elapsed();
+        r.refined_outputs = merged.len();
+        r.returned_poses = poses.len();
+        r.total = total_start.elapsed();
+        r.grid_points = dims.n_voxels.iter().product();
+    }
     poses
 }

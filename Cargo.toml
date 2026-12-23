@@ -1,6 +1,6 @@
 [package]
 name = "spice_engine"
-version = "1.5.0"
+version = "1.5.1"
 edition = "2024"
 description = "All-atom molecular dynamics engine with Python, Rust, and WebAssembly frontends"
 license = "Apache-2.0"
@@ -35,6 +35,7 @@ na_seq = "0.3.15"
 rayon = "1.11.0"
 wide = "1.8"
 itertools = "0.14.0"
+hashbrown = "0.17.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 bincode = "2.0.1"
