@@ -104,7 +104,9 @@ fn ligand_force_on_protein(
         let mut fy = 0.0;
         let mut fz = 0.0;
         for (li, &lp) in lig_coords.iter().enumerate() {
-            let Some(l_xs) = xs_grid_type(lig_xs[li]) else { continue };
+            let Some(l_xs) = xs_grid_type(lig_xs[li]) else {
+                continue;
+            };
             let r_vec = sub(rp, lp);
             let r2 = dot(r_vec, r_vec);
             if r2 < cut2 && r2 > 1e-8 {
@@ -177,7 +179,11 @@ pub fn dock_induced_fit(
     let r2_shell = cfg.refinement_radius * cfg.refinement_radius;
     let mut results = Vec::new();
 
-    for (idx, sp) in soft_poses.into_iter().take(cfg.n_initial_poses.max(1)).enumerate() {
+    for (idx, sp) in soft_poses
+        .into_iter()
+        .take(cfg.n_initial_poses.max(1))
+        .enumerate()
+    {
         // Restore apo snapshot (atoms + water) before relaxing for this candidate pose.
         for (i, a) in engine.state.atoms.iter_mut().enumerate() {
             a.posit = orig_pos[i];
@@ -196,7 +202,9 @@ pub fn dock_induced_fit(
         let mut mobile_atoms: HashSet<usize> = HashSet::new();
         for (res_idx, res) in engine.topology.residues.iter().enumerate() {
             let near = res.atom_indices.iter().any(|&ai| {
-                if ai >= engine.state.atoms.len() || engine.state.atoms[ai].element == na_seq::Element::Hydrogen {
+                if ai >= engine.state.atoms.len()
+                    || engine.state.atoms[ai].element == na_seq::Element::Hydrogen
+                {
                     return false;
                 }
                 let p = engine.state.atoms[ai].posit;
@@ -254,7 +262,10 @@ pub fn dock_induced_fit(
         let rec_adapted = receptor_from_engine(engine)?;
         let mut hard_cfg = cfg.dock.clone();
         hard_cfg.vdw_scale = 1.0;
-        hard_cfg.seed = cfg.dock.seed.wrapping_add((idx as u64 + 1).wrapping_mul(0x9E37_79B9));
+        hard_cfg.seed = cfg
+            .dock
+            .seed
+            .wrapping_add((idx as u64 + 1).wrapping_mul(0x9E37_79B9));
         let redocked = dock(&rec_adapted, lig, &hard_cfg);
         if let Some(best) = redocked.into_iter().next() {
             let reorg = u_adapted - u_apo;

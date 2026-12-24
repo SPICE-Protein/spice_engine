@@ -18,15 +18,23 @@ mod schema;
 mod selection;
 mod workflow;
 
-pub use analyzer::{Analyzer, AnalyzerContext, AnalyzerRegistry, AnalyzerResult, AnalyzerValue, builtin_analyzer_registry};
+pub use analyzer::{
+    Analyzer, AnalyzerContext, AnalyzerRegistry, AnalyzerResult, AnalyzerValue,
+    builtin_analyzer_registry,
+};
 pub use callbacks::{CallbackAction, CallbackRegistry, RuntimeCallback, RuntimeEvent};
 pub use exec::format_metric_line;
-pub use schema::{CommandArgument, CommandHandler, CommandSchema, CommandSpec, CommandValueType, builtin_command_schema, metric_choices};
-pub use selection::{Selection, SelectionExpr, parse_selection, resolve_selection};
-pub use workflow::{CheckpointPolicy, Condition, ErrorPolicy, WorkflowConfig, WorkflowReport, parse_condition};
 pub use parse::{
-    complete_command, expand_vars, metric_canonical_name, parse_command, parse_format_name,
-    parse_extension_tokens, parse_metric_name, parse_secs, split_semicolons,
+    complete_command, expand_vars, metric_canonical_name, parse_command, parse_extension_tokens,
+    parse_format_name, parse_metric_name, parse_secs, split_semicolons,
+};
+pub use schema::{
+    CommandArgument, CommandHandler, CommandSchema, CommandSpec, CommandValueType,
+    builtin_command_schema, metric_choices,
+};
+pub use selection::{Selection, SelectionExpr, parse_selection, resolve_selection};
+pub use workflow::{
+    CheckpointPolicy, Condition, ErrorPolicy, WorkflowConfig, WorkflowReport, parse_condition,
 };
 
 use std::collections::BTreeMap;

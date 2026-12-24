@@ -17,12 +17,12 @@ use bio_files::{
 };
 use na_seq::{AminoAcid, AminoAcidGeneral, AminoAcidProtenationVariant, AtomTypeInRes, Element};
 
-use crate::forcefield::parameters::charmm36m::parse_charmm_parameters;
 use crate::engine::md_core::{
     Dihedral, ParamError,
     add_hydrogens::ph::{PKA_ASP, PKA_GLU, resolve_his_tautomer_by_geometry, resolve_variant},
     merge_params, populate_hydrogens_dihedrals,
 };
+use crate::forcefield::parameters::charmm36m::parse_charmm_parameters;
 
 pub type ProtFfChargeMap = HashMap<AminoAcidGeneral, Vec<ChargeParamsProtein>>;
 pub type LipidFfChargeMap = HashMap<LipidStandard, Vec<ChargeParams>>;
@@ -168,7 +168,10 @@ impl FfParamSet {
         let mut result = Self::new_amber()?;
         let charmm = parse_charmm_parameters(include_str!("data/charmm/par_all36m_prot.prm"))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let amber_protein = result.peptide.take().ok_or_else(|| io::Error::other("Amber protein baseline missing"))?;
+        let amber_protein = result
+            .peptide
+            .take()
+            .ok_or_else(|| io::Error::other("Amber protein baseline missing"))?;
         result.peptide = Some(merge_params(&charmm, &amber_protein));
         Ok(result)
     }
@@ -723,9 +726,10 @@ fn expected_sidechain_heavies(
 
 fn residue_atom_position(mol: &MmCif, res_i: usize, name: &AtomTypeInRes) -> Option<Vec3> {
     mol.residues[res_i].atom_sns.iter().find_map(|sn| {
-        mol.atoms.iter().find(|a| a.serial_number == *sn).and_then(|a| {
-            (a.type_in_res.as_ref() == Some(name)).then_some(a.posit)
-        })
+        mol.atoms
+            .iter()
+            .find(|a| a.serial_number == *sn)
+            .and_then(|a| (a.type_in_res.as_ref() == Some(name)).then_some(a.posit))
     })
 }
 
@@ -786,18 +790,32 @@ fn sidechain_parent(aa: AminoAcid, name: &AtomTypeInRes) -> Option<AtomTypeInRes
         (_, AtomTypeInRes::CD | AtomTypeInRes::CD1 | AtomTypeInRes::CD2) => AtomTypeInRes::CG,
         (AminoAcid::Met, AtomTypeInRes::SD) => AtomTypeInRes::CG,
         (AminoAcid::Met, AtomTypeInRes::CE) => AtomTypeInRes::SD,
-        (_, AtomTypeInRes::CE | AtomTypeInRes::CE1 | AtomTypeInRes::CE2 | AtomTypeInRes::CE3) => AtomTypeInRes::CD,
+        (_, AtomTypeInRes::CE | AtomTypeInRes::CE1 | AtomTypeInRes::CE2 | AtomTypeInRes::CE3) => {
+            AtomTypeInRes::CD
+        }
         (AminoAcid::Lys, AtomTypeInRes::NZ) => AtomTypeInRes::CE,
         (AminoAcid::Arg, AtomTypeInRes::NE) => AtomTypeInRes::CD,
         (AminoAcid::Arg, AtomTypeInRes::CZ) => AtomTypeInRes::NE,
         (AminoAcid::Arg, AtomTypeInRes::NH1 | AtomTypeInRes::NH2) => AtomTypeInRes::CZ,
-        (AminoAcid::Asp | AminoAcid::Asn, AtomTypeInRes::OD1 | AtomTypeInRes::OD2 | AtomTypeInRes::ND2) => AtomTypeInRes::CG,
-        (AminoAcid::Glu | AminoAcid::Gln, AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::NE2) => AtomTypeInRes::CD,
-        (AminoAcid::Ser | AminoAcid::Thr, AtomTypeInRes::OG | AtomTypeInRes::OG1) => AtomTypeInRes::CB,
+        (
+            AminoAcid::Asp | AminoAcid::Asn,
+            AtomTypeInRes::OD1 | AtomTypeInRes::OD2 | AtomTypeInRes::ND2,
+        ) => AtomTypeInRes::CG,
+        (
+            AminoAcid::Glu | AminoAcid::Gln,
+            AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::NE2,
+        ) => AtomTypeInRes::CD,
+        (AminoAcid::Ser | AminoAcid::Thr, AtomTypeInRes::OG | AtomTypeInRes::OG1) => {
+            AtomTypeInRes::CB
+        }
         (AminoAcid::Cys, AtomTypeInRes::SG) => AtomTypeInRes::CB,
         (AminoAcid::Met, AtomTypeInRes::SE) => AtomTypeInRes::CG,
-        (AminoAcid::Glu | AminoAcid::Gln, AtomTypeInRes::SD | AtomTypeInRes::SE) => AtomTypeInRes::CE,
-        (_, AtomTypeInRes::CZ | AtomTypeInRes::CZ1 | AtomTypeInRes::CZ2 | AtomTypeInRes::CZ3) => AtomTypeInRes::CE,
+        (AminoAcid::Glu | AminoAcid::Gln, AtomTypeInRes::SD | AtomTypeInRes::SE) => {
+            AtomTypeInRes::CE
+        }
+        (_, AtomTypeInRes::CZ | AtomTypeInRes::CZ1 | AtomTypeInRes::CZ2 | AtomTypeInRes::CZ3) => {
+            AtomTypeInRes::CE
+        }
         _ => return None,
     })
 }
@@ -814,10 +832,16 @@ fn repaired_bond_length(name: &AtomTypeInRes) -> f64 {
 
 fn repaired_element(name: &AtomTypeInRes) -> Element {
     match name {
-        AtomTypeInRes::OE1 | AtomTypeInRes::OE2 | AtomTypeInRes::OD1
-        | AtomTypeInRes::OD2 | AtomTypeInRes::OG | AtomTypeInRes::OG1 => Element::Oxygen,
+        AtomTypeInRes::OE1
+        | AtomTypeInRes::OE2
+        | AtomTypeInRes::OD1
+        | AtomTypeInRes::OD2
+        | AtomTypeInRes::OG
+        | AtomTypeInRes::OG1 => Element::Oxygen,
         AtomTypeInRes::SG | AtomTypeInRes::SD | AtomTypeInRes::SE => Element::Sulfur,
-        AtomTypeInRes::NZ | AtomTypeInRes::NE | AtomTypeInRes::NH1 | AtomTypeInRes::NH2 => Element::Nitrogen,
+        AtomTypeInRes::NZ | AtomTypeInRes::NE | AtomTypeInRes::NH1 | AtomTypeInRes::NH2 => {
+            Element::Nitrogen
+        }
         _ => Element::Carbon,
     }
 }
@@ -829,27 +853,53 @@ fn repair_missing_sidechains(mol: &mut MmCif, ff_map: &ProtFfChargeMapSet) -> (u
     let mut repaired = 0usize;
     let mut repaired_residues = Vec::new();
     for res_i in 0..mol.residues.len() {
-        let ResidueType::AminoAcid(aa) = mol.residues[res_i].res_type else { continue };
-        if matches!(aa, AminoAcid::Pro | AminoAcid::Phe | AminoAcid::Tyr | AminoAcid::Trp | AminoAcid::His) { continue; }
+        let ResidueType::AminoAcid(aa) = mol.residues[res_i].res_type else {
+            continue;
+        };
+        if matches!(
+            aa,
+            AminoAcid::Pro | AminoAcid::Phe | AminoAcid::Tyr | AminoAcid::Trp | AminoAcid::His
+        ) {
+            continue;
+        }
         let expected = expected_sidechain_heavies(ff_map, &aa).unwrap_or_default();
-        let missing: Vec<_> = expected.iter()
+        let missing: Vec<_> = expected
+            .iter()
             .filter(|name| residue_atom_position(mol, res_i, name).is_none())
-            .cloned().collect();
-        if missing.is_empty() { continue; }
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
         let (Some(n), Some(ca), Some(c)) = (
             residue_atom_position(mol, res_i, &AtomTypeInRes::N),
             residue_atom_position(mol, res_i, &AtomTypeInRes::CA),
             residue_atom_position(mol, res_i, &AtomTypeInRes::C),
-        ) else { continue; };
+        ) else {
+            continue;
+        };
         let serial = mol.residues[res_i].serial_number;
-        let Some(chain_i) = mol.chains.iter().position(|ch| ch.residue_sns.contains(&serial)) else { continue; };
+        let Some(chain_i) = mol
+            .chains
+            .iter()
+            .position(|ch| ch.residue_sns.contains(&serial))
+        else {
+            continue;
+        };
         let mut residue_repaired = 0usize;
         if residue_atom_position(mol, res_i, &AtomTypeInRes::CB).is_none()
             && missing.iter().any(|name| *name == AtomTypeInRes::CB)
         {
             let bisector = (ca * 2.0 - n - c).to_normalized();
-            if append_repaired_atom(mol, res_i, chain_i, AtomTypeInRes::CB, Element::Carbon,
-                ca + bisector * 1.53, &mut next_sn) {
+            if append_repaired_atom(
+                mol,
+                res_i,
+                chain_i,
+                AtomTypeInRes::CB,
+                Element::Carbon,
+                ca + bisector * 1.53,
+                &mut next_sn,
+            ) {
                 repaired += 1;
                 residue_repaired += 1;
             }
@@ -857,28 +907,60 @@ fn repair_missing_sidechains(mol: &mut MmCif, ff_map: &ProtFfChargeMapSet) -> (u
         for _ in 0..missing.len() {
             let mut changed = false;
             for name in &missing {
-                if residue_atom_position(mol, res_i, name).is_some() { continue; }
-                let Some(parent) = sidechain_parent(aa, name) else { continue; };
-                let Some(anchor) = residue_atom_position(mol, res_i, &parent) else { continue; };
+                if residue_atom_position(mol, res_i, name).is_some() {
+                    continue;
+                }
+                let Some(parent) = sidechain_parent(aa, name) else {
+                    continue;
+                };
+                let Some(anchor) = residue_atom_position(mol, res_i, &parent) else {
+                    continue;
+                };
                 let grandparent = sidechain_parent(aa, &parent)
                     .and_then(|gp| residue_atom_position(mol, res_i, &gp));
                 let base = grandparent
                     .map(|gp| (anchor - gp).to_normalized())
                     .unwrap_or_else(|| (anchor - ca).to_normalized());
                 let normal = (ca - n).cross(c - ca).to_normalized();
-                let branch = if matches!(name, AtomTypeInRes::CG2 | AtomTypeInRes::CD2 | AtomTypeInRes::OE2 | AtomTypeInRes::OD2 | AtomTypeInRes::NH2) {
+                let branch = if matches!(
+                    name,
+                    AtomTypeInRes::CG2
+                        | AtomTypeInRes::CD2
+                        | AtomTypeInRes::OE2
+                        | AtomTypeInRes::OD2
+                        | AtomTypeInRes::NH2
+                ) {
                     (base - normal * 0.55).to_normalized()
-                } else if matches!(name, AtomTypeInRes::CG1 | AtomTypeInRes::CD1 | AtomTypeInRes::OE1 | AtomTypeInRes::OD1 | AtomTypeInRes::NH1) {
+                } else if matches!(
+                    name,
+                    AtomTypeInRes::CG1
+                        | AtomTypeInRes::CD1
+                        | AtomTypeInRes::OE1
+                        | AtomTypeInRes::OD1
+                        | AtomTypeInRes::NH1
+                ) {
                     (base + normal * 0.55).to_normalized()
-                } else { base };
+                } else {
+                    base
+                };
                 let pos = anchor + branch * repaired_bond_length(name);
-                if append_repaired_atom(mol, res_i, chain_i, name.clone(), repaired_element(name), pos, &mut next_sn) {
+                if append_repaired_atom(
+                    mol,
+                    res_i,
+                    chain_i,
+                    name.clone(),
+                    repaired_element(name),
+                    pos,
+                    &mut next_sn,
+                ) {
                     repaired += 1;
                     residue_repaired += 1;
                     changed = true;
                 }
             }
-            if !changed { break; }
+            if !changed {
+                break;
+            }
         }
         if residue_repaired > 0 {
             let name = aa.to_str(na_seq::AaIdent::ThreeLetters).to_string();

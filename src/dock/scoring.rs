@@ -69,7 +69,11 @@ fn optimal_distance(t1: u8, t2: u8, vinardo: bool) -> f64 {
     if xs_is_glue_dummy(t1) || xs_is_glue_dummy(t2) {
         return 0.0;
     }
-    if vinardo { xs_vinardo_radius(t1) + xs_vinardo_radius(t2) } else { xs_radius(t1) + xs_radius(t2) }
+    if vinardo {
+        xs_vinardo_radius(t1) + xs_vinardo_radius(t2)
+    } else {
+        xs_radius(t1) + xs_radius(t2)
+    }
 }
 
 fn smoothen(r: f64, rij: f64, smoothing: f64) -> f64 {
@@ -84,7 +88,9 @@ fn smoothen(r: f64, rij: f64, smoothing: f64) -> f64 {
 }
 
 pub fn pair_vdw_scaled(a: &AtomKey, b: &AtomKey, r: f64, vdw_scale: f64) -> f64 {
-    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else { return 0.0 };
+    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else {
+        return 0.0;
+    };
     if ka.hb_depth * kb.hb_depth < 0.0 {
         return 0.0; // hydrogen-bonding pair, handled by ad4_hb
     }
@@ -94,7 +100,11 @@ pub fn pair_vdw_scaled(a: &AtomKey, b: &AtomKey, r: f64, vdw_scale: f64) -> f64 
     let c12 = rij.powi(12) * depth;
     let c6 = rij.powi(6) * depth * 2.0;
     let (r6, r12) = (r.powi(6), r.powi(12));
-    if r12 > 1e-6 && r6 > 1e-6 { (c12 / r12 - c6 / r6).min(100000.0) } else { 100000.0 }
+    if r12 > 1e-6 && r6 > 1e-6 {
+        (c12 / r12 - c6 / r6).min(100000.0)
+    } else {
+        100000.0
+    }
 }
 
 pub fn pair_vdw(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
@@ -102,7 +112,9 @@ pub fn pair_vdw(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
 }
 
 pub fn pair_hb(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
-    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else { return 0.0 };
+    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else {
+        return 0.0;
+    };
     let depth = ka.hb_depth * kb.hb_depth;
     if depth >= 0.0 {
         return 0.0;
@@ -112,7 +124,11 @@ pub fn pair_hb(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
     let c12 = rij.powi(12) * -depth * 10.0 / 2.0;
     let c10 = rij.powi(10) * -depth * 12.0 / 2.0;
     let (r10, r12) = (r.powi(10), r.powi(12));
-    if r12 > 1e-6 && r10 > 1e-6 { (c12 / r12 - c10 / r10).min(100000.0) } else { 100000.0 }
+    if r12 > 1e-6 && r10 > 1e-6 {
+        (c12 / r12 - c10 / r10).min(100000.0)
+    } else {
+        100000.0
+    }
 }
 
 /// Distance-dependent dielectric of Mehler & Solmajer, as in `ad4_electrostatic`.
@@ -125,7 +141,11 @@ pub fn ad4_diel(r: f64) -> f64 {
 pub fn ad4_elec(q1: f64, q2: f64, r: f64) -> f64 {
     let q1q2 = q1 * q2 * 332.0;
     let diel = ad4_diel(r);
-    if r < 1e-6 { q1q2 * 100.0 / diel } else { q1q2 * 100.0f64.min(1.0 / (r * diel)) }
+    if r < 1e-6 {
+        q1q2 * 100.0 / diel
+    } else {
+        q1q2 * 100.0f64.min(1.0 / (r * diel))
+    }
 }
 
 /// Unit-charge electrostatic pair term (probe charge 1, receptor charge 1).
@@ -138,7 +158,9 @@ pub fn ad4_solv_gauss(r: f64) -> f64 {
 }
 
 fn ad4_solv(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
-    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else { return 0.0 };
+    let (Some(ka), Some(kb)) = (ad_kind(a.ad), ad_kind(b.ad)) else {
+        return 0.0;
+    };
     ((ka.solvation + AD4_QSOL * a.charge.abs()) * kb.volume
         + (kb.solvation + AD4_QSOL * b.charge.abs()) * ka.volume)
         * ad4_solv_gauss(r)
@@ -146,8 +168,18 @@ fn ad4_solv(a: &AtomKey, b: &AtomKey, r: f64) -> f64 {
 
 /// Weighted pair energy at distance `r` with vdW-radius scaling (`vdw_scale = 1.0` for
 /// standard hard-core docking; `0.5`–`0.7` for soft-core docking per Sherman et al. 2006).
-pub fn pair_energy_scaled(kind: ScoringKind, a: &AtomKey, b: &AtomKey, r: f64, vdw_scale: f64) -> f64 {
-    let glue = if xs_is_glued(a.xs, b.xs) && r < GLUE_CUTOFF { GLUE_WEIGHT * r } else { 0.0 };
+pub fn pair_energy_scaled(
+    kind: ScoringKind,
+    a: &AtomKey,
+    b: &AtomKey,
+    r: f64,
+    vdw_scale: f64,
+) -> f64 {
+    let glue = if xs_is_glued(a.xs, b.xs) && r < GLUE_CUTOFF {
+        GLUE_WEIGHT * r
+    } else {
+        0.0
+    };
     if r >= kind.cutoff() {
         return glue;
     }
@@ -163,8 +195,13 @@ pub fn pair_energy_scaled(kind: ScoringKind, a: &AtomKey, b: &AtomKey, r: f64, v
             } else {
                 0.0
             };
-            let hbond = if xs_h_bond_possible(t1, t2) { slope_step(0.0, -0.7, d) } else { 0.0 };
-            -0.035579 * gauss1 - 0.005156 * gauss2 + 0.840245 * rep - 0.035069 * hydrophobic
+            let hbond = if xs_h_bond_possible(t1, t2) {
+                slope_step(0.0, -0.7, d)
+            } else {
+                0.0
+            };
+            -0.035579 * gauss1 - 0.005156 * gauss2 + 0.840245 * rep
+                - 0.035069 * hydrophobic
                 - 0.587439 * hbond
         }
         ScoringKind::Vinardo => {
@@ -177,7 +214,11 @@ pub fn pair_energy_scaled(kind: ScoringKind, a: &AtomKey, b: &AtomKey, r: f64, v
             } else {
                 0.0
             };
-            let hbond = if xs_h_bond_possible(t1, t2) { slope_step(0.0, -0.6, d) } else { 0.0 };
+            let hbond = if xs_h_bond_possible(t1, t2) {
+                slope_step(0.0, -0.6, d)
+            } else {
+                0.0
+            };
             -0.045 * gauss + 0.8 * rep - 0.035 * hydrophobic - 0.6 * hbond
         }
         ScoringKind::Ad42 => {
@@ -243,7 +284,11 @@ impl PairTable {
             fast[i] = (f2 + smooth[i].0) / 2.0;
             smooth[i].1 = dor;
         }
-        PairTable { fast, smooth, factor }
+        PairTable {
+            fast,
+            smooth,
+            factor,
+        }
     }
     #[inline]
     pub fn eval_fast(&self, r2: f64) -> f64 {
@@ -273,14 +318,25 @@ impl Precalc {
 
     /// Build receptor-side XS tables with vdW-radius scaling (`vdw_scale < 1.0` for soft docking).
     pub fn new_scaled(kind: ScoringKind, vdw_scale: f64) -> Self {
-        assert!(kind != ScoringKind::Ad42, "AD4.2 receptor maps are built from `Ad4Maps`");
+        assert!(
+            kind != ScoringKind::Ad42,
+            "AD4.2 receptor maps are built from `Ad4Maps`"
+        );
         let cutoff_sqr = kind.cutoff().powi(2);
         let mut tables = Vec::with_capacity(XS_COUNT * (XS_COUNT + 1) / 2);
         for t1 in 0..XS_COUNT {
             for t2 in t1..XS_COUNT {
                 let (a, b) = (
-                    AtomKey { ad: AD_NONE, xs: t1 as u8, charge: 0.0 },
-                    AtomKey { ad: AD_NONE, xs: t2 as u8, charge: 0.0 },
+                    AtomKey {
+                        ad: AD_NONE,
+                        xs: t1 as u8,
+                        charge: 0.0,
+                    },
+                    AtomKey {
+                        ad: AD_NONE,
+                        xs: t2 as u8,
+                        charge: 0.0,
+                    },
                 );
                 tables.push(PairTable::build(
                     &|r| pair_energy_scaled(kind, &a, &b, r, vdw_scale),
@@ -293,8 +349,16 @@ impl Precalc {
 
     #[inline]
     pub fn pair_index(&self, a: u8, b: u8) -> usize {
-        let (i, j) = if a <= b { (a as usize, b as usize) } else { (b as usize, a as usize) };
-        let row = if i == 0 { 0 } else { i * XS_COUNT - i * (i - 1) / 2 };
+        let (i, j) = if a <= b {
+            (a as usize, b as usize)
+        } else {
+            (b as usize, a as usize)
+        };
+        let row = if i == 0 {
+            0
+        } else {
+            i * XS_COUNT - i * (i - 1) / 2
+        };
         row + (j - i)
     }
 
@@ -340,7 +404,11 @@ impl ModelPre {
         if let Some(&i) = self.cache.get(&key) {
             return Kernel::Table(i);
         }
-        let cut = if glued { self.max_cutoff_sqr } else { self.cutoff_sqr };
+        let cut = if glued {
+            self.max_cutoff_sqr
+        } else {
+            self.cutoff_sqr
+        };
         let kind = self.kind;
         let t = PairTable::build(&|r| pair_energy(kind, &a, &b, r), cut);
         self.tables.push(t);
@@ -365,7 +433,8 @@ impl ModelPre {
                 let r = r2.sqrt().max(1e-6);
                 let h = 1e-4;
                 let e = pair_energy(*kind, a, b, r);
-                let d = (pair_energy(*kind, a, b, r + h) - pair_energy(*kind, a, b, (r - h).max(0.0)))
+                let d = (pair_energy(*kind, a, b, r + h)
+                    - pair_energy(*kind, a, b, (r - h).max(0.0)))
                     / (r + h - (r - h).max(0.0));
                 (e, d / r)
             }

@@ -2,8 +2,10 @@
 
 use std::{collections::HashMap, io, io::ErrorKind};
 
-const PARMCHK: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/PARMCHK.DAT");
-const ATCOR: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATCOR.DAT");
+const PARMCHK: &str =
+    include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/PARMCHK.DAT");
+const ATCOR: &str =
+    include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATCOR.DAT");
 
 pub(in crate::engine::md_core::param_inference) type AtCor = HashMap<String, (u8, Vec<String>)>;
 

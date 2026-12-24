@@ -409,18 +409,27 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
     for tok in args {
         if let Some((k, v)) = split_kv(tok) {
             if !target_set {
-                return Err(format!("profiler expects a target name before options; {usage}"));
+                return Err(format!(
+                    "profiler expects a target name before options; {usage}"
+                ));
             }
             if out.target == "dock" {
                 match k.to_ascii_lowercase().as_str() {
                     "receptor" | "rec" => out.dock.receptor = v.to_string(),
                     "ligand" | "lig" => out.dock.ligand = v.to_string(),
-                    "exhaustiveness" | "exh" => out.dock.exhaustiveness = v.parse().map_err(|_| format!("bad exhaustiveness '{v}'"))?,
-                    "poses" | "num_poses" => out.dock.poses = v.parse().map_err(|_| format!("bad poses '{v}'"))?,
+                    "exhaustiveness" | "exh" => {
+                        out.dock.exhaustiveness =
+                            v.parse().map_err(|_| format!("bad exhaustiveness '{v}'"))?
+                    }
+                    "poses" | "num_poses" => {
+                        out.dock.poses = v.parse().map_err(|_| format!("bad poses '{v}'"))?
+                    }
                     "scoring" | "score" => out.dock.scoring = v.to_ascii_lowercase(),
                     "seed" => out.dock.seed = v.parse().map_err(|_| format!("bad seed '{v}'"))?,
                     "no_refine" => out.dock.no_refine = parse_bool(v)?,
-                    "repeats" | "repeat" => out.dock.repeats = v.parse().map_err(|_| format!("bad repeats '{v}'"))?,
+                    "repeats" | "repeat" => {
+                        out.dock.repeats = v.parse().map_err(|_| format!("bad repeats '{v}'"))?
+                    }
                     "center" => out.dock.center = parse_vec3_f64(v, "center")?,
                     "size" => out.dock.size = parse_vec3_f64(v, "size")?,
                     other => return Err(format!("unknown profiler dock option '{other}'")),
@@ -429,17 +438,13 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
             }
             match k.to_ascii_lowercase().as_str() {
                 "steps" | "n" | "prod" => {
-                    out.md.steps = v
-                        .parse()
-                        .map_err(|_| format!("bad steps '{v}'"))?;
+                    out.md.steps = v.parse().map_err(|_| format!("bad steps '{v}'"))?;
                     if out.md.steps == 0 {
                         return Err("profiler md steps must be > 0".into());
                     }
                 }
                 "warmup" | "warm_up" | "warm" => {
-                    out.md.warmup = v
-                        .parse()
-                        .map_err(|_| format!("bad warmup '{v}'"))?;
+                    out.md.warmup = v.parse().map_err(|_| format!("bad warmup '{v}'"))?;
                 }
                 "temp" | "temp_k" | "t" => {
                     out.md.temp_k = v.parse().map_err(|_| format!("bad temp '{v}'"))?;
@@ -491,9 +496,7 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
                     out.md.no_sweep = false;
                 }
                 "sweep_steps" | "sweep_n" => {
-                    let n: usize = v
-                        .parse()
-                        .map_err(|_| format!("bad sweep_steps '{v}'"))?;
+                    let n: usize = v.parse().map_err(|_| format!("bad sweep_steps '{v}'"))?;
                     if n == 0 {
                         return Err("profiler md sweep_steps must be > 0".into());
                     }
@@ -507,12 +510,16 @@ fn parse_profiler_args(args: &[String]) -> Result<EngineCommand, String> {
                 }
                 "water_simd" | "water" => {
                     let mode = v.to_ascii_lowercase();
-                    if !matches!(mode.as_str(), "auto" | "on" | "off") { return Err("water_simd must be auto|on|off".into()); }
+                    if !matches!(mode.as_str(), "auto" | "on" | "off") {
+                        return Err("water_simd must be auto|on|off".into());
+                    }
                     out.md.water_simd = mode;
                 }
                 "water_ww_accumulator" | "ww_accumulator" => {
                     let mode = v.to_ascii_lowercase();
-                    if !matches!(mode.as_str(), "dense" | "sparse") { return Err("water_ww_accumulator must be dense|sparse".into()); }
+                    if !matches!(mode.as_str(), "dense" | "sparse") {
+                        return Err("water_ww_accumulator must be dense|sparse".into());
+                    }
                     out.md.water_ww_accumulator = mode;
                 }
                 other => return Err(format!("unknown profiler md option '{other}'")),
@@ -870,22 +877,33 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
             let mut v = vec!["md".to_string()];
             v.extend(args.iter().cloned());
             let cmd = parse_profiler_args(&v)?;
-            match cmd { EngineCommand::Profiler(args) => Ok(EngineCommand::Benchmark(args)), _ => unreachable!() }
-        },
+            match cmd {
+                EngineCommand::Profiler(args) => Ok(EngineCommand::Benchmark(args)),
+                _ => unreachable!(),
+            }
+        }
 
         "analyze" => {
-            let name = args.first().ok_or("usage: analyze <name> [selection=...] [key=value ...]")?.clone();
+            let name = args
+                .first()
+                .ok_or("usage: analyze <name> [selection=...] [key=value ...]")?
+                .clone();
             let mut selection = None;
             let mut arguments = Vec::new();
             for tok in &args[1..] {
-                let (key, value) = split_kv(tok).ok_or_else(|| format!("analyze expects key=value, got '{tok}'"))?;
+                let (key, value) = split_kv(tok)
+                    .ok_or_else(|| format!("analyze expects key=value, got '{tok}'"))?;
                 if key.eq_ignore_ascii_case("selection") || key.eq_ignore_ascii_case("select") {
                     selection = Some(value.to_string());
                 } else {
                     arguments.push((key.to_string(), value.to_string()));
                 }
             }
-            Ok(EngineCommand::Analyze { name, selection, arguments })
+            Ok(EngineCommand::Analyze {
+                name,
+                selection,
+                arguments,
+            })
         }
 
         "select" => Ok(EngineCommand::Select {
@@ -893,7 +911,9 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         }),
 
         "if" => {
-            let then_at = args.iter().position(|arg| arg.eq_ignore_ascii_case("then"))
+            let then_at = args
+                .iter()
+                .position(|arg| arg.eq_ignore_ascii_case("then"))
                 .ok_or("usage: if <condition> then <command>")?;
             if then_at == 0 || then_at + 1 >= args.len() {
                 return Err("usage: if <condition> then <command>".into());
@@ -905,9 +925,14 @@ pub fn parse_command(line: &str) -> Result<EngineCommand, String> {
         }
 
         "workflow" => {
-            let action = args.first().ok_or("usage: workflow <continue|stop|checkpoint|limit> [value]")?.to_ascii_lowercase();
+            let action = args
+                .first()
+                .ok_or("usage: workflow <continue|stop|checkpoint|limit> [value]")?
+                .to_ascii_lowercase();
             let value = args.get(1).cloned();
-            if args.len() > 2 { return Err("usage: workflow <continue|stop|checkpoint|limit> [value]".into()); }
+            if args.len() > 2 {
+                return Err("usage: workflow <continue|stop|checkpoint|limit> [value]".into());
+            }
             Ok(EngineCommand::Workflow { action, value })
         }
 
@@ -1705,8 +1730,17 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect(),
-        "help" => ["metrics", "simulation", "analysis", "scripting", "plugins", "profiler"]
-            .iter().map(|s| (*s).to_string()).collect(),
+        "help" => [
+            "metrics",
+            "simulation",
+            "analysis",
+            "scripting",
+            "plugins",
+            "profiler",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect(),
         "repeat" | "loop" => Vec::new(),
         "boresch" => [
             "auto", "set", "status", "clear", "mol=", "kr=", "kang=", "lambda=", "temp=",
@@ -1782,8 +1816,7 @@ mod tests {
 
         // `sweep=skin` clears the PME points and vice versa; bare `sweep=all`
         // keeps both default point sets.
-        let EngineCommand::Profiler(skin_only) =
-            parse_command("profiler md sweep=skin").unwrap()
+        let EngineCommand::Profiler(skin_only) = parse_command("profiler md sweep=skin").unwrap()
         else {
             panic!("expected profiler");
         };
@@ -1871,7 +1904,13 @@ mod tests {
                 value: "500".into()
             }
         );
-        assert_eq!(parse_command("repeat 3 step 10").unwrap(), EngineCommand::Repeat { count: 3, command: "step 10".into() });
+        assert_eq!(
+            parse_command("repeat 3 step 10").unwrap(),
+            EngineCommand::Repeat {
+                count: 3,
+                command: "step 10".into()
+            }
+        );
         assert_eq!(parse_command("vars").unwrap(), EngineCommand::Vars);
         assert_eq!(parse_command("status").unwrap(), EngineCommand::Status);
     }

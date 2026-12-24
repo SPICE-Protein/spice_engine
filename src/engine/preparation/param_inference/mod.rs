@@ -32,12 +32,16 @@ use post_process::*;
 use crate::engine::md_core::util::build_adjacency_list;
 
 /// See note: Only loading ones we need for small organic molecules.
-const DEF_ABCG2: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_ABCG2.DEF");
+const DEF_ABCG2: &str = include_str!(
+    "../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_ABCG2.DEF"
+);
 // const DEF_AMBER: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_AMBER.DEF");
 // const DEF_BCC: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_BCC.DEF");
 // const DEF_GAS: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_GAS.DEF");
 // const DEF_GFF: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_GFF.DEF");
-const DEF_GFF2: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_GFF2.DEF");
+const DEF_GFF2: &str = include_str!(
+    "../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/ATOMTYPE_GFF2.DEF"
+);
 // const DEF_SYBYL: &str = include_str!("../param_data/antechamber_defs/ATOMTYPE_SYBYL.DEF");
 
 // const BCCPARM: &str = include_str!("../../../forcefield/parameters/data/amber/gaff2/antechamber_defs/BCCPARM.DAT");

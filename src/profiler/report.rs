@@ -47,23 +47,45 @@ fn render_usage(r: &MdProfilerReport) -> Vec<String> {
         .settings
         .as_ref()
         .map(|s| s.usage_line())
-        .unwrap_or_else(|| format!("profiler md steps={} warmup={} temp={}", r.steps, r.warmup, r.temp_k));
+        .unwrap_or_else(|| {
+            format!(
+                "profiler md steps={} warmup={} temp={}",
+                r.steps, r.warmup, r.temp_k
+            )
+        });
     out.push(format!("  command     {line}"));
-    out.push("  full usage  profiler md [steps=500] [warmup=50] [temp=310] [pme_cache=false]".to_string());
+    out.push(
+        "  full usage  profiler md [steps=500] [warmup=50] [temp=310] [pme_cache=false]"
+            .to_string(),
+    );
     out.push("              [sweep=none|skin|pme|all] [structure=path.cif]".to_string());
-    out.push("              [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>]".to_string());
-    out.push("  notes       profiler md profiles the loaded state in place and advances it by".to_string());
-    out.push("              warmup + steps; sweeps build throw-away systems from the structure.".to_string());
+    out.push(
+        "              [skin=1,2,3,4] [pme=1.25:0.22,1.0:0.26] [sweep_steps=<steps>]".to_string(),
+    );
+    out.push(
+        "  notes       profiler md profiles the loaded state in place and advances it by"
+            .to_string(),
+    );
+    out.push(
+        "              warmup + steps; sweeps build throw-away systems from the structure."
+            .to_string(),
+    );
     out.push("              alias: profile md; help profiler".to_string());
     out
 }
 
 fn render_machine(m: &MachineInfo) -> Vec<String> {
     let mut out = vec![section("Machine / platform")];
-    out.push(kv_line("os", &format!("{}  {}  ({} {})", m.os, m.arch, m.target, m.pointer_bits)));
+    out.push(kv_line(
+        "os",
+        &format!("{}  {}  ({} {})", m.os, m.arch, m.target, m.pointer_bits),
+    ));
     let mut cpu = m.cpu_model.clone();
     if let Some(p) = m.cpu_cores_physical {
-        cpu.push_str(&format!("  [{} physical / {} logical cores]", p, m.cpu_cores_logical));
+        cpu.push_str(&format!(
+            "  [{} physical / {} logical cores]",
+            p, m.cpu_cores_logical
+        ));
     } else {
         cpu.push_str(&format!("  [{} logical cores]", m.cpu_cores_logical));
     }
@@ -82,7 +104,10 @@ fn render_machine(m: &MachineInfo) -> Vec<String> {
             m.build_profile, m.engine_version, m.simd, m.rayon_threads, m.pointer_bits
         ),
     ));
-    out.push(kv_line("device", &format!("{} (computation backend)", m.device)));
+    out.push(kv_line(
+        "device",
+        &format!("{} (computation backend)", m.device),
+    ));
     out
 }
 
@@ -163,7 +188,9 @@ fn render_system(s: &SystemParams) -> Vec<String> {
             s.pressure_target_bar
                 .map(|p| format!("{p} bar"))
                 .unwrap_or_else(|| "none (NVT)".to_string()),
-            s.dt_ps, s.integrator, s.thermostat
+            s.dt_ps,
+            s.integrator,
+            s.thermostat
         ),
     ));
     out.push(kv_line(
@@ -177,12 +204,23 @@ fn render_system(s: &SystemParams) -> Vec<String> {
         "cutoffs / PME",
         &format!(
             "skin {} Å, Coulomb {} Å, LJ {} Å, SPME spacing {} Å, α {} Å⁻¹",
-            s.neighbor_skin_a, s.coulomb_cutoff_a, s.lj_cutoff_a, s.spme_mesh_spacing_a, s.spme_alpha_per_a
+            s.neighbor_skin_a,
+            s.coulomb_cutoff_a,
+            s.lj_cutoff_a,
+            s.spme_mesh_spacing_a,
+            s.spme_alpha_per_a
         ),
     ));
     out.push(kv_line(
         "trajectory",
-        &format!("{}", if s.trajectory_enabled { "enabled" } else { "disabled" }),
+        &format!(
+            "{}",
+            if s.trajectory_enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ),
     ));
     out
 }
@@ -191,7 +229,13 @@ fn render_timing(r: &MdProfilerReport) -> Vec<String> {
     let mut out = vec![section("Production timing (per step, after warm-up)")];
     out.push(kv_line(
         "steps",
-        &format!("{} measured, {} warm-up, {} K, total {:.3} s", r.steps, r.warmup, r.temp_k, r.wall_mean_ms * r.steps as f64 / 1000.0),
+        &format!(
+            "{} measured, {} warm-up, {} K, total {:.3} s",
+            r.steps,
+            r.warmup,
+            r.temp_k,
+            r.wall_mean_ms * r.steps as f64 / 1000.0
+        ),
     ));
     out.push(kv_line(
         "wall mean",
@@ -202,7 +246,10 @@ fn render_timing(r: &MdProfilerReport) -> Vec<String> {
     ));
     out.push(kv_line(
         "percentiles",
-        &format!("p50 {:.3} ms   p95 {:.3} ms   p99 {:.3} ms", r.wall_p50_ms, r.wall_p95_ms, r.wall_p99_ms),
+        &format!(
+            "p50 {:.3} ms   p95 {:.3} ms   p99 {:.3} ms",
+            r.wall_p50_ms, r.wall_p95_ms, r.wall_p99_ms
+        ),
     ));
     if r.phase_samples > 0 {
         let dt_fs = r
@@ -230,7 +277,10 @@ fn render_phases(r: &MdProfilerReport) -> Vec<String> {
         ("bonded", p.bonded as f64),
         ("nonbonded short", p.nonbonded_short as f64),
         ("Ewald long (PME)", p.ewald_long as f64),
-        ("neighbor check", p.neighbor_all.saturating_sub(p.neighbor_rebuild) as f64),
+        (
+            "neighbor check",
+            p.neighbor_all.saturating_sub(p.neighbor_rebuild) as f64,
+        ),
         ("neighbor rebuild", p.neighbor_rebuild as f64),
         ("integration", p.integration as f64),
         ("ambient", p.ambient as f64),
@@ -250,10 +300,7 @@ fn render_phases(r: &MdProfilerReport) -> Vec<String> {
             100.0 * v / total
         ));
     }
-    out.push(format!(
-        "  {:<18} {:>9} µs  total",
-        "sum", p.total
-    ));
+    out.push(format!("  {:<18} {:>9} µs  total", "sum", p.total));
     if p.kinetic > 0 || p.water_settle > 0 {
         out.push(format!(
             "  (kinetic {} µs, water_settle {} µs — inside integration)",
@@ -269,7 +316,10 @@ fn render_classes(r: &MdProfilerReport) -> Vec<String> {
         out.push("  (no samples)".to_string());
         return out;
     }
-    out.push("  kind          count   mean ms   max ms   share   virial (b/s/l/c)            nonfinite".to_string());
+    out.push(
+        "  kind          count   mean ms   max ms   share   virial (b/s/l/c)            nonfinite"
+            .to_string(),
+    );
     let total = r.steps.max(1) as f64;
     for c in &r.classes {
         out.push(format!(
@@ -303,15 +353,16 @@ fn render_layout(r: &MdProfilerReport) -> Vec<String> {
         "atoms / waters",
         &format!("{} atoms (solute+ions), {} waters", r.atoms, r.waters),
     ));
-    out.push(kv_line(
-        "total pairs",
-        &format!("{}", r.total_pairs),
-    ));
+    out.push(kv_line("total pairs", &format!("{}", r.total_pairs)));
     out.push(kv_line(
         "pair streams",
         &format!(
             "simd {}  scalar {}  water-simd {}  water-water-simd {}  water-water-scalar-tail {}",
-            r.simd_pairs, r.scalar_pairs, r.water_simd_pairs, r.water_water_simd_pairs, r.water_water_tail
+            r.simd_pairs,
+            r.scalar_pairs,
+            r.water_simd_pairs,
+            r.water_water_simd_pairs,
+            r.water_water_tail
         ),
     ));
     let _ = r.water_water_candidates;
@@ -331,7 +382,9 @@ fn render_sweeps(r: &MdProfilerReport) -> Vec<String> {
     }
     if !r.pme_sweep.is_empty() {
         out.push(section("PME parameter sweep (mesh spacing Å, alpha Å⁻¹)"));
-        out.push("  spacing   alpha   mean ms   Ewald µs   energy kcal/mol   long virial".to_string());
+        out.push(
+            "  spacing   alpha   mean ms   Ewald µs   energy kcal/mol   long virial".to_string(),
+        );
         for &(spacing, alpha, mean_ms, ewald_us, energy, long_virial) in &r.pme_sweep {
             out.push(format!(
                 "  {spacing:>7.2}   {alpha:>5.3}   {mean_ms:>7.3}   {ewald_us:>8}   {energy:>16.3}   {long_virial:>11.3}"
@@ -360,10 +413,7 @@ pub fn to_text(r: &MdProfilerReport) -> String {
             .as_ref()
             .map(|m| m.build_profile.as_str())
             .unwrap_or("?"),
-        r.machine
-            .as_ref()
-            .map(|m| m.target.as_str())
-            .unwrap_or("?")
+        r.machine.as_ref().map(|m| m.target.as_str()).unwrap_or("?")
     ));
     lines.push(rule('═'));
     if let Some(ref m) = r.machine {
@@ -507,7 +557,10 @@ pub fn legacy_lines(r: &MdProfilerReport) -> Vec<String> {
             c.kind, c.count, c.mean_ms, c.max_ms
         ));
     }
-    out.push(format!("virial_nonfinite_steps={}", r.virial_nonfinite_steps));
+    out.push(format!(
+        "virial_nonfinite_steps={}",
+        r.virial_nonfinite_steps
+    ));
     out.push(format!(
         "step_class_counts ordinary={} pme={} rebuild={} pme_rebuild={}",
         r.ordinary_steps, r.pme_steps, r.rebuild_steps, r.pme_rebuild_steps

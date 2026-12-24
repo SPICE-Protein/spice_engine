@@ -1,9 +1,9 @@
 //! System construction: prepare a peptide from mmCIF and build the MD state.
 
-use crate::forcefield::parameters::{FfParamSet, prepare_peptide_mmcif};
 use crate::engine::md_core::{
     ComputationDevice, FfMolType, HydrogenConstraint, MdConfig, MdState, MolDynamics, SimBoxInit,
 };
+use crate::forcefield::parameters::{FfParamSet, prepare_peptide_mmcif};
 use bio_files::MmCif;
 
 use crate::engine::SpiceEngine;
@@ -91,7 +91,8 @@ impl Default for BuildOptions {
             water_model: crate::engine::md_core::WaterModel::default(),
             water_simd: None,
             water_ww_simd: None,
-            water_ww_sparse: false,            box_padding_angstrom: 10.0,
+            water_ww_sparse: false,
+            box_padding_angstrom: 10.0,
             spme_mesh_spacing: 1.0,
             spme_alpha: 0.26,
             neighbor_skin: 2.0,
@@ -135,11 +136,20 @@ pub fn build_system_from_components(
         .force_field
         .prepare_for_content(opts.computation_content)
         .map_err(|e| e.to_string())?;
-    opts.force_field.validate_md_runtime().map_err(|e| e.to_string())?;
+    opts.force_field
+        .validate_md_runtime()
+        .map_err(|e| e.to_string())?;
     if !opts.force_field.supports_content(opts.computation_content) {
-        return Err(format!("force field '{}' does not support computation content {:?}", opts.force_field.name(), opts.computation_content));
+        return Err(format!(
+            "force field '{}' does not support computation content {:?}",
+            opts.force_field.name(),
+            opts.computation_content
+        ));
     }
-    let runtime_params = opts.force_field.load_md_params().map_err(|e| e.to_string())?;
+    let runtime_params = opts
+        .force_field
+        .load_md_params()
+        .map_err(|e| e.to_string())?;
     let param_set = &runtime_params;
     let mut mols = Vec::with_capacity(input.components.len());
     let mut components = Vec::with_capacity(input.components.len());
@@ -148,7 +158,10 @@ pub fn build_system_from_components(
     for (molecule_index, component) in input.components.iter().enumerate() {
         let expected = component.kind.ff_mol_type();
         if component.molecule.ff_mol_type != expected {
-            return Err(format!("component '{}' declares {:?} but carries {:?}", component.id, component.kind, component.molecule.ff_mol_type));
+            return Err(format!(
+                "component '{}' declares {:?} but carries {:?}",
+                component.id, component.kind, component.molecule.ff_mol_type
+            ));
         }
         let has_params = match expected {
             FfMolType::Peptide => param_set.peptide.is_some(),
@@ -158,22 +171,50 @@ pub fn build_system_from_components(
             FfMolType::Lipid => param_set.lipids.is_some(),
             FfMolType::Carbohydrate => param_set.carbohydrates.is_some(),
         };
-        if !has_params { return Err(format!("no general parameters loaded for component '{}' ({expected:?})", component.id)); }
+        if !has_params {
+            return Err(format!(
+                "no general parameters loaded for component '{}' ({expected:?})",
+                component.id
+            ));
+        }
         let start = atom_to_component.len();
         let count = component.molecule.atoms.len();
         atom_to_component.extend(std::iter::repeat_n(molecule_index, count));
         if let Some(top) = &component.protein_topology {
-            if protein.is_some() { return Err("multiple protein topology views are not supported yet".into()); }
+            if protein.is_some() {
+                return Err("multiple protein topology views are not supported yet".into());
+            }
             protein = Some(top.clone());
         }
-        components.push(ComponentTopology { id: component.id.clone(), kind: component.kind, molecule_index, atom_indices: (start..start+count).collect() });
+        components.push(ComponentTopology {
+            id: component.id.clone(),
+            kind: component.kind,
+            molecule_index,
+            atom_indices: (start..start + count).collect(),
+        });
         mols.push(component.molecule.clone());
     }
-    let topology = SystemTopology { components, atom_to_component, protein };
+    let topology = SystemTopology {
+        components,
+        atom_to_component,
+        protein,
+    };
     let cfg = md_config(opts);
     let (state, _) = MdState::new(dev, &cfg, &mols, param_set).map_err(|e| e.to_string())?;
     let n_ca = topology.protein.as_ref().map_or(0, |p| p.ca_indices.len());
-    Ok(SpiceEngine { state, topology, env: opts.env, dev: dev.clone(), dt_ps: 0.002, computation_content: opts.computation_content, force_field: opts.force_field, u_history: Default::default(), trend: None, ca_acc: vec![[0.0; 3]; n_ca], ca_n: 0 })
+    Ok(SpiceEngine {
+        state,
+        topology,
+        env: opts.env,
+        dev: dev.clone(),
+        dt_ps: 0.002,
+        computation_content: opts.computation_content,
+        force_field: opts.force_field,
+        u_history: Default::default(),
+        trend: None,
+        ca_acc: vec![[0.0; 3]; n_ca],
+        ca_n: 0,
+    })
 }
 
 fn md_config(opts: &BuildOptions) -> MdConfig {
@@ -190,11 +231,19 @@ fn md_config(opts: &BuildOptions) -> MdConfig {
         solvent: crate::engine::md_core::Solvent::None,
         water_model: opts.water_model,
         salt_concentration_m: None,
-        efield: opts.env.efield, efield_omega: opts.env.efield_omega,
-        cosolvents: opts.cosolvents.clone(), salts: opts.salts.clone(), divalent_salts: vec![],
+        efield: opts.env.efield,
+        efield_omega: opts.env.efield_omega,
+        cosolvents: opts.cosolvents.clone(),
+        salts: opts.salts.clone(),
+        divalent_salts: vec![],
         recenter_sim_box: false,
         snapshot_handlers: crate::engine::md_core::snapshot::SnapshotHandlers::none(),
-        overrides: crate::engine::md_core::MdOverrides { water_simd: opts.water_simd, water_ww_simd: opts.water_ww_simd, water_ww_sparse: opts.water_ww_sparse, ..Default::default() },
+        overrides: crate::engine::md_core::MdOverrides {
+            water_simd: opts.water_simd,
+            water_ww_simd: opts.water_ww_simd,
+            water_ww_sparse: opts.water_ww_sparse,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -206,7 +255,10 @@ pub fn build_system(
     opts: &BuildOptions,
 ) -> Result<SpiceEngine, String> {
     let mut protein = protein;
-    let runtime_params = opts.force_field.load_md_params().map_err(|e| e.to_string())?;
+    let runtime_params = opts
+        .force_field
+        .load_md_params()
+        .map_err(|e| e.to_string())?;
     let param_set = &runtime_params;
 
     if !opts.force_field.supports_content(opts.computation_content) {
@@ -242,7 +294,12 @@ pub fn build_system(
 
     let protein_topology = ProteinTopology::from_prepared(&protein)?;
     let topology = SystemTopology {
-        components: vec![ComponentTopology { id: "protein".into(), kind: ComponentKind::Protein, molecule_index: 0, atom_indices: (0..protein.atoms.len()).collect() }],
+        components: vec![ComponentTopology {
+            id: "protein".into(),
+            kind: ComponentKind::Protein,
+            molecule_index: 0,
+            atom_indices: (0..protein.atoms.len()).collect(),
+        }],
         atom_to_component: vec![0; protein.atoms.len()],
         protein: Some(protein_topology),
     };
@@ -408,7 +465,12 @@ pub fn build_mutant_by_solvent_reuse(
 
     let protein_topology = ProteinTopology::from_prepared(&protein)?;
     let topology = SystemTopology {
-        components: vec![ComponentTopology { id: "protein".into(), kind: ComponentKind::Protein, molecule_index: 0, atom_indices: (0..protein.atoms.len()).collect() }],
+        components: vec![ComponentTopology {
+            id: "protein".into(),
+            kind: ComponentKind::Protein,
+            molecule_index: 0,
+            atom_indices: (0..protein.atoms.len()).collect(),
+        }],
         atom_to_component: vec![0; protein.atoms.len()],
         protein: Some(protein_topology),
     };

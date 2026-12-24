@@ -63,29 +63,67 @@ impl<'a> Objective<'a> {
         st: &'a mut State,
     ) -> Self {
         let n = lig.num_atoms();
-        Objective { lig, pairs, inter, caps, st, scratch: vec![[0.0; 3]; n], force_scratch: vec![[0.0; 3]; lig.num_frames()], torque_scratch: vec![[0.0; 3]; lig.num_frames()], timing: ObjectiveTiming { set: Duration::ZERO, receptor: Duration::ZERO, pairs: Duration::ZERO, derivative: Duration::ZERO }, timing_enabled: false }
+        Objective {
+            lig,
+            pairs,
+            inter,
+            caps,
+            st,
+            scratch: vec![[0.0; 3]; n],
+            force_scratch: vec![[0.0; 3]; lig.num_frames()],
+            torque_scratch: vec![[0.0; 3]; lig.num_frames()],
+            timing: ObjectiveTiming {
+                set: Duration::ZERO,
+                receptor: Duration::ZERO,
+                pairs: Duration::ZERO,
+                derivative: Duration::ZERO,
+            },
+            timing_enabled: false,
+        }
     }
 
     /// `model::eval_deriv`.
-    pub fn set_caps(&mut self, caps: Caps) { self.caps = caps; }
-    pub fn enable_timing(&mut self) { self.timing_enabled = true; }
+    pub fn set_caps(&mut self, caps: Caps) {
+        self.caps = caps;
+    }
+    pub fn enable_timing(&mut self) {
+        self.timing_enabled = true;
+    }
 
     pub fn eval(&mut self, c: &Conf, g: &mut [f64]) -> f64 {
         let n = self.lig.num_atoms();
         let start = self.timing_enabled.then(Instant::now);
         self.lig.set(c, self.st);
-        if let Some(start) = start { self.timing.set += start.elapsed(); }
+        if let Some(start) = start {
+            self.timing.set += start.elapsed();
+        }
         let start = self.timing_enabled.then(Instant::now);
-        let mut e = self.inter.eval_deriv(&self.lig.keys[..n], &self.st.coords[..n], self.caps[1], &mut self.scratch);
-        if let Some(start) = start { self.timing.receptor += start.elapsed(); }
+        let mut e = self.inter.eval_deriv(
+            &self.lig.keys[..n],
+            &self.st.coords[..n],
+            self.caps[1],
+            &mut self.scratch,
+        );
+        if let Some(start) = start {
+            self.timing.receptor += start.elapsed();
+        }
         let start = self.timing_enabled.then(Instant::now);
         self.st.grad.iter_mut().for_each(|x| *x = [0.0; 3]);
         self.st.grad[..n].copy_from_slice(&self.scratch);
         e += self.pairs.eval_deriv(self.lig, self.st, self.caps);
-        if let Some(start) = start { self.timing.pairs += start.elapsed(); }
+        if let Some(start) = start {
+            self.timing.pairs += start.elapsed();
+        }
         let start = self.timing_enabled.then(Instant::now);
-        self.lig.derivative_into(self.st, g, &mut self.force_scratch, &mut self.torque_scratch);
-        if let Some(start) = start { self.timing.derivative += start.elapsed(); }
+        self.lig.derivative_into(
+            self.st,
+            g,
+            &mut self.force_scratch,
+            &mut self.torque_scratch,
+        );
+        if let Some(start) = start {
+            self.timing.derivative += start.elapsed();
+        }
         e
     }
 }
@@ -96,23 +134,53 @@ fn dotn(a: &[f64], b: &[f64]) -> f64 {
 
 /// Reusable BFGS scratch owned by one Monte Carlo worker.
 pub struct BfgsWorkspace {
-    h: Vec<f64>, g_new: Vec<f64>, x_new: Conf, y: Vec<f64>, minus_hy: Vec<f64>,
-    g_orig: Vec<f64>, x_orig: Conf, p: Vec<f64>, g: Vec<f64>,
+    h: Vec<f64>,
+    g_new: Vec<f64>,
+    x_new: Conf,
+    y: Vec<f64>,
+    minus_hy: Vec<f64>,
+    g_orig: Vec<f64>,
+    x_orig: Conf,
+    p: Vec<f64>,
+    g: Vec<f64>,
 }
 impl BfgsWorkspace {
     pub fn new(conf: &Conf) -> Self {
         let n = conf.num_floats();
-        Self { h: vec![0.0; n*n], g_new: vec![0.0; n], x_new: conf.clone(), y: vec![0.0; n], minus_hy: vec![0.0; n], g_orig: vec![0.0; n], x_orig: conf.clone(), p: vec![0.0; n], g: vec![0.0; n] }
+        Self {
+            h: vec![0.0; n * n],
+            g_new: vec![0.0; n],
+            x_new: conf.clone(),
+            y: vec![0.0; n],
+            minus_hy: vec![0.0; n],
+            g_orig: vec![0.0; n],
+            x_orig: conf.clone(),
+            p: vec![0.0; n],
+            g: vec![0.0; n],
+        }
     }
 }
 
 /// Port of `bfgs()`; `h` is the full symmetric inverse-Hessian estimate.
-pub fn bfgs(obj: &mut Objective, x: &mut Conf, g: &mut Vec<f64>, max_steps: usize, evalcount: &mut usize) -> f64 {
+pub fn bfgs(
+    obj: &mut Objective,
+    x: &mut Conf,
+    g: &mut Vec<f64>,
+    max_steps: usize,
+    evalcount: &mut usize,
+) -> f64 {
     let mut ws = BfgsWorkspace::new(x);
     bfgs_with_workspace(obj, x, g, max_steps, evalcount, &mut ws)
 }
 
-pub fn bfgs_with_workspace(obj: &mut Objective, x: &mut Conf, g: &mut Vec<f64>, max_steps: usize, evalcount: &mut usize, ws: &mut BfgsWorkspace) -> f64 {
+pub fn bfgs_with_workspace(
+    obj: &mut Objective,
+    x: &mut Conf,
+    g: &mut Vec<f64>,
+    max_steps: usize,
+    evalcount: &mut usize,
+    ws: &mut BfgsWorkspace,
+) -> f64 {
     let n = g.len();
     let h = &mut ws.h;
     let set_diag = |h: &mut Vec<f64>, v: f64| {
@@ -156,7 +224,9 @@ pub fn bfgs_with_workspace(obj: &mut Objective, x: &mut Conf, g: &mut Vec<f64>, 
             }
             alpha *= 0.5;
         }
-        for i in 0..n { y[i] = g_new[i] - g[i]; }
+        for i in 0..n {
+            y[i] = g_new[i] - g[i];
+        }
         f0 = f1;
         x.clone_from(&x_new);
         if !(dotn(g, g).sqrt() >= 1e-5) {
@@ -172,7 +242,9 @@ pub fn bfgs_with_workspace(obj: &mut Objective, x: &mut Conf, g: &mut Vec<f64>, 
         // bfgs_update
         let yp = dotn(&y, &p);
         if alpha * yp >= EPS {
-            for i in 0..n { minus_hy[i] = -dotn(&h[i * n..(i + 1) * n], &y); }
+            for i in 0..n {
+                minus_hy[i] = -dotn(&h[i * n..(i + 1) * n], &y);
+            }
             let yhy = -dotn(&y, &minus_hy);
             let r = 1.0 / (alpha * yp);
             for i in 0..n {
@@ -196,12 +268,23 @@ pub fn bfgs_with_workspace(obj: &mut Objective, x: &mut Conf, g: &mut Vec<f64>, 
 }
 
 /// `quasi_newton`: minimise from `out.conf`, writing energy and final model state.
-pub fn quasi_newton(obj: &mut Objective, out: &mut Output, max_steps: usize, evalcount: &mut usize) {
+pub fn quasi_newton(
+    obj: &mut Objective,
+    out: &mut Output,
+    max_steps: usize,
+    evalcount: &mut usize,
+) {
     let mut ws = BfgsWorkspace::new(&out.conf);
     quasi_newton_with_workspace(obj, out, max_steps, evalcount, &mut ws);
 }
 
-pub fn quasi_newton_with_workspace(obj: &mut Objective, out: &mut Output, max_steps: usize, evalcount: &mut usize, ws: &mut BfgsWorkspace) {
+pub fn quasi_newton_with_workspace(
+    obj: &mut Objective,
+    out: &mut Output,
+    max_steps: usize,
+    evalcount: &mut usize,
+    ws: &mut BfgsWorkspace,
+) {
     let mut g = std::mem::take(&mut ws.g);
     let e = bfgs_with_workspace(obj, &mut out.conf, &mut g, max_steps, evalcount, ws);
     ws.g = g;
@@ -324,9 +407,16 @@ pub fn monte_carlo_with_stats<R: Rng>(
     let mut out: Vec<Output> = Vec::new();
     let mut samples: Vec<Output> = Vec::new();
     let mut evalcount = 0usize;
-    let mut stats = SearchStats { global_steps: prm.global_steps, ..Default::default() };
+    let mut stats = SearchStats {
+        global_steps: prm.global_steps,
+        ..Default::default()
+    };
     let mut bfgs_ws = BfgsWorkspace::new(&lig.initial_conf());
-    let mut tmp = Output { conf: lig.initial_conf(), e: 0.0, coords: Vec::new() };
+    let mut tmp = Output {
+        conf: lig.initial_conf(),
+        e: 0.0,
+        coords: Vec::new(),
+    };
     tmp.conf.randomize(c1, c2, rng);
     let mut best_e = f64::MAX;
     for step in 0..prm.global_steps {
@@ -340,8 +430,16 @@ pub fn monte_carlo_with_stats<R: Rng>(
         {
             let start = std::time::Instant::now();
             let mut obj = Objective::new(lig, pairs, inter, prm.hunt_cap, &mut st);
-            if prm.profile_timing { obj.enable_timing(); }
-            quasi_newton_with_workspace(&mut obj, &mut cand, prm.local_steps, &mut evalcount, &mut bfgs_ws);
+            if prm.profile_timing {
+                obj.enable_timing();
+            }
+            quasi_newton_with_workspace(
+                &mut obj,
+                &mut cand,
+                prm.local_steps,
+                &mut evalcount,
+                &mut bfgs_ws,
+            );
             stats.local_calls += 1;
             stats.local_time += start.elapsed();
             stats.objective_set += obj.timing.set;
@@ -356,8 +454,16 @@ pub fn monte_carlo_with_stats<R: Rng>(
                 {
                     let start = std::time::Instant::now();
                     let mut obj = Objective::new(lig, pairs, inter, AUTHENTIC_V, &mut st);
-                    if prm.profile_timing { obj.enable_timing(); }
-                    quasi_newton_with_workspace(&mut obj, &mut tmp, prm.local_steps, &mut evalcount, &mut bfgs_ws);
+                    if prm.profile_timing {
+                        obj.enable_timing();
+                    }
+                    quasi_newton_with_workspace(
+                        &mut obj,
+                        &mut tmp,
+                        prm.local_steps,
+                        &mut evalcount,
+                        &mut bfgs_ws,
+                    );
                     stats.local_calls += 1;
                     stats.local_time += start.elapsed();
                     stats.objective_set += obj.timing.set;

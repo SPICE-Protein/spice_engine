@@ -37,13 +37,26 @@ pub(crate) fn parse_atom_line(line: &str) -> Result<(u32, Atom), ParseError> {
     };
     let coords = [coord(31, 38)?, coord(39, 46)?, coord(47, 54)?];
     let charge_s = col(69, 76);
-    let charge = if charge_s.is_empty() { 0.0 } else { charge_s.parse().unwrap_or(0.0) };
+    let charge = if charge_s.is_empty() {
+        0.0
+    } else {
+        charge_s.parse().unwrap_or(0.0)
+    };
     // Vina's `omit_whitespace(str, 78, 79)` extends `j` to `str.size()`, so 3-char types like `CG0` work.
     let name = col(78, line.len());
     let Some((ad, metal)) = parse_ad_type(name) else {
         return err(format!("atom type {name:?} is not a valid AutoDock type"));
     };
-    Ok((serial, Atom { ad, xs: XS_NONE, charge, coords, non_ad_metal: metal }))
+    Ok((
+        serial,
+        Atom {
+            ad,
+            xs: XS_NONE,
+            charge,
+            coords,
+            non_ad_metal: metal,
+        },
+    ))
 }
 
 /// Optional PDB/mmCIF residue & atom metadata for visualization export.
@@ -74,7 +87,11 @@ fn parse_pdb_meta(line: &str) -> AtomMeta {
     let is_het = line.starts_with("HETATM");
     AtomMeta {
         name: if name.is_empty() { "X".into() } else { name },
-        res_name: if res_name.is_empty() { "UNK".into() } else { res_name },
+        res_name: if res_name.is_empty() {
+            "UNK".into()
+        } else {
+            res_name
+        },
         chain: if chain.is_empty() { "A".into() } else { chain },
         res_seq,
         is_het,
@@ -117,9 +134,24 @@ impl Receptor {
             let res_name = col(18, 20).to_ascii_uppercase();
             if matches!(
                 res_name.as_str(),
-                "HOH" | "WAT" | "DOD"
-                    | "SO4" | "PO4" | "GOL" | "EDO" | "DMS" | "ACT"
-                    | "CL" | "NA" | "K" | "BR" | "IOD" | "PEG" | "MPD" | "MES" | "TRS"
+                "HOH"
+                    | "WAT"
+                    | "DOD"
+                    | "SO4"
+                    | "PO4"
+                    | "GOL"
+                    | "EDO"
+                    | "DMS"
+                    | "ACT"
+                    | "CL"
+                    | "NA"
+                    | "K"
+                    | "BR"
+                    | "IOD"
+                    | "PEG"
+                    | "MPD"
+                    | "MES"
+                    | "TRS"
             ) {
                 continue;
             }
@@ -129,7 +161,11 @@ impl Receptor {
                 elem_raw
             } else {
                 let trimmed = atom_name.trim_start_matches(|c: char| c.is_ascii_digit());
-                trimmed.chars().next().map(|c| c.to_string()).unwrap_or_default()
+                trimmed
+                    .chars()
+                    .next()
+                    .map(|c| c.to_string())
+                    .unwrap_or_default()
             };
 
             let _ = is_het; // keep biological cofactor HETATMs and catalytic metals; buffer/water already skipped
@@ -164,8 +200,10 @@ impl Receptor {
                     if polar { AD_HD } else { AD_H }
                 }
                 "C" => {
-                    let arom = matches!(res_name.as_str(), "PHE" | "TYR" | "TRP" | "HIS" | "HID" | "HIE" | "HIP")
-                        && !matches!(atom_name.as_str(), "CA" | "CB" | "C");
+                    let arom = matches!(
+                        res_name.as_str(),
+                        "PHE" | "TYR" | "TRP" | "HIS" | "HID" | "HIE" | "HIP"
+                    ) && !matches!(atom_name.as_str(), "CA" | "CB" | "C");
                     if arom { AD_A } else { AD_C }
                 }
                 "N" => {
@@ -190,14 +228,26 @@ impl Receptor {
                 "CA" => AD_CA,
                 "FE" => AD_FE,
                 "CU" => {
-                    atoms.push(Atom { ad: AD_NONE, xs: XS_NONE, charge: 0.0, coords, non_ad_metal: true });
+                    atoms.push(Atom {
+                        ad: AD_NONE,
+                        xs: XS_NONE,
+                        charge: 0.0,
+                        coords,
+                        non_ad_metal: true,
+                    });
                     meta.push(parse_pdb_meta(line));
                     continue;
                 }
                 _ => continue,
             };
 
-            atoms.push(Atom { ad, xs: XS_NONE, charge: 0.0, coords, non_ad_metal: false });
+            atoms.push(Atom {
+                ad,
+                xs: XS_NONE,
+                charge: 0.0,
+                coords,
+                non_ad_metal: false,
+            });
             meta.push(parse_pdb_meta(line));
         }
 
@@ -320,7 +370,10 @@ impl Receptor {
     pub fn from_atoms(mut atoms: Vec<Atom>) -> Self {
         let bonds = assign_bonds(&atoms);
         assign_xs_types(&mut atoms, &bonds);
-        Receptor { atoms, meta: Vec::new() }
+        Receptor {
+            atoms,
+            meta: Vec::new(),
+        }
     }
 
     /// Atoms that take part in scoring (base XS typed).
@@ -356,7 +409,10 @@ struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     fn new(text: &'a str) -> Self {
-        Lines { v: text.lines().collect(), i: 0 }
+        Lines {
+            v: text.lines().collect(),
+            i: 0,
+        }
     }
     fn next(&mut self) -> Option<&'a str> {
         let l = self.v.get(self.i).copied();
@@ -374,9 +430,14 @@ fn two_numbers(line: &str) -> Result<(u32, u32), ParseError> {
 }
 
 fn parse_branch(ls: &mut Lines, from: u32, to: u32) -> Result<PChild, ParseError> {
-    let mut node = PNode { atoms: Vec::new(), children: Vec::new() };
+    let mut node = PNode {
+        atoms: Vec::new(),
+        children: Vec::new(),
+    };
     loop {
-        let Some(line) = ls.next() else { return err("unterminated BRANCH") };
+        let Some(line) = ls.next() else {
+            return err("unterminated BRANCH");
+        };
         let tag = line.split_whitespace().next().unwrap_or("");
         match tag {
             "BRANCH" => {
@@ -407,7 +468,10 @@ fn parse_branch(ls: &mut Lines, from: u32, to: u32) -> Result<PChild, ParseError
 
 /// Parse one tree starting at the next ROOT; stops after TORSDOF/END_RES/EOF.
 fn parse_tree(ls: &mut Lines, residue: bool) -> Result<PTree, ParseError> {
-    let mut root = PNode { atoms: Vec::new(), children: Vec::new() };
+    let mut root = PNode {
+        atoms: Vec::new(),
+        children: Vec::new(),
+    };
     let mut torsdof = None;
     let mut seen_root = false;
     while let Some(line) = ls.next() {
@@ -416,7 +480,9 @@ fn parse_tree(ls: &mut Lines, residue: bool) -> Result<PTree, ParseError> {
             "ROOT" => {
                 seen_root = true;
                 loop {
-                    let Some(l) = ls.next() else { return err("unterminated ROOT") };
+                    let Some(l) = ls.next() else {
+                        return err("unterminated ROOT");
+                    };
                     let t = l.split_whitespace().next().unwrap_or("");
                     match t {
                         "ENDROOT" => break,

@@ -45,7 +45,11 @@ fn benchmark_production_steps_detailed() {
     };
     let mut report = run_md_profiler_engine(&mut engine, &args);
     report.build_ms = build_ms;
-    assert!(report.crashed.is_none(), "profiler crashed: {:?}", report.crashed);
+    assert!(
+        report.crashed.is_none(),
+        "profiler crashed: {:?}",
+        report.crashed
+    );
     assert_eq!(report.steps, 100);
     for line in report.to_lines() {
         println!("{line}");

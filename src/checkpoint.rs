@@ -21,9 +21,9 @@ use crate::command::{CommandSession, metric_canonical_name, parse_metric_name};
 use crate::engine::SpiceEngine;
 use crate::engine::md_core::snapshot::SnapshotHandlers;
 use crate::engine::md_core::{
-    AtomDynamics, BarostatCfg, ComMotionRemoval, ComputationDevice, DistanceRestraint, DivalentSalt,
-    HydrogenConstraint, Integrator, MdConfig, MdOverrides, MdState, SimBox, SimBoxInit, Solvent,
-    WaterMolOpc,
+    AtomDynamics, BarostatCfg, ComMotionRemoval, ComputationDevice, DistanceRestraint,
+    DivalentSalt, HydrogenConstraint, Integrator, MdConfig, MdOverrides, MdState, SimBox,
+    SimBoxInit, Solvent, WaterMolOpc,
 };
 use crate::env::EnvParams;
 use crate::forcefield::{ComputationContent, ForceFieldSelection};
@@ -604,97 +604,97 @@ fn restore_engine_and_session(
     };
 
     let ob = p.cfg.overrides_bools;
-    let cfg = MdConfig {
-        integrator: match p.cfg.integrator {
-            IntegratorSer::Leapfrog { thermostat } => Integrator::Leapfrog { thermostat },
-            IntegratorSer::VerletVelocity { thermostat } => {
-                Integrator::VerletVelocity { thermostat }
-            }
-            IntegratorSer::LangevinMiddle { gamma } => Integrator::LangevinMiddle { gamma },
-        },
-        zero_com_drift: p.cfg.zero_com_drift,
-        com_motion_removal: match p.cfg.com_motion_removal {
-            ComMotionSer::Linear => ComMotionRemoval::Linear,
-            ComMotionSer::Angular => ComMotionRemoval::Angular,
-            ComMotionSer::LinearAccelerationCorrection => {
-                ComMotionRemoval::LinearAccelerationCorrection
-            }
-            ComMotionSer::None => ComMotionRemoval::None,
-        },
-        com_removal_interval: p.cfg.com_removal_interval,
-        temp_target: p.cfg.temp_target,
-        temp_target_solute: p.cfg.temp_target_solute,
-        barostat_cfg: p
-            .cfg
-            .barostat_cfg
-            .map(|(pressure_target, tau, solvent_compressibility)| BarostatCfg {
-                pressure_target,
-                tau,
-                solvent_compressibility,
-            }),
-        hydrogen_constraint: match p.cfg.hydrogen_constraint {
-            HydrogenConstraintSer::Linear { order, iter } => {
-                HydrogenConstraint::Linear { order, iter }
-            }
-            HydrogenConstraintSer::Shake { shake_tolerance } => {
-                HydrogenConstraint::Shake { shake_tolerance }
-            }
-            HydrogenConstraintSer::Flexible => HydrogenConstraint::Flexible,
-        },
-        snapshot_handlers: SnapshotHandlers::none(),
-        sim_box: match p.cfg.sim_box {
-            SimBoxInitSer::Pad(pad) => SimBoxInit::Pad(pad),
-            SimBoxInitSer::Fixed((lo, hi)) => SimBoxInit::Fixed((lo.into(), hi.into())),
-        },
-        solvent: if p.cfg.has_water {
-            Solvent::WaterOpc
-        } else {
-            Solvent::None
-        },
-        max_init_relaxation_iters: p.cfg.max_init_relaxation_iters,
-        energy_minimization_tolerance: p.cfg.energy_minimization_tolerance,
-        neighbor_skin: p.cfg.neighbor_skin,
-        skip_water_pbc_filter: p.cfg.skip_water_pbc_filter,
-        spme_mesh_spacing: p.cfg.spme_mesh_spacing,
-        spme_alpha: p.cfg.spme_alpha,
-        coulomb_cutoff: p.cfg.coulomb_cutoff,
-        lj_cutoff: p.cfg.lj_cutoff,
-        recenter_sim_box: p.cfg.recenter_sim_box,
-        salt_concentration_m: p.cfg.salt_concentration_m,
-        divalent_salts: p
-            .cfg
-            .divalent_salts
-            .into_iter()
-            .map(|(ds, m)| {
-                let d = match ds {
-                    DivalentSaltSer::Mg => DivalentSalt::Mg,
-                    DivalentSaltSer::Ca => DivalentSalt::Ca,
-                    DivalentSaltSer::Sr => DivalentSalt::Sr,
-                    DivalentSaltSer::Ba => DivalentSalt::Ba,
-                };
-                (d, m)
-            })
-            .collect(),
-        efield: p.cfg.efield,
-        efield_omega: p.cfg.efield_omega,
-        overrides: MdOverrides {
-            skip_water_relaxation: ob[0],
-            skip_counterion_insertion: ob[1],
-            bonded_disabled: ob[2],
-            coulomb_disabled: ob[3],
-            lj_disabled: ob[4],
-            long_range_recip_disabled: ob[5],
-            skip_water_thermostat: ob[6],
-            snapshots_during_equilibration: ob[7],
-            snapshots_during_energy_min: ob[8],
-            // Timing-only diagnostic; never persisted, off on restore.
-            dense_phase_timing: false,
-            water_simd: None,
-            water_ww_simd: None,
-            water_ww_sparse: false,
-        },
-        ..Default::default()
-    };
+    let cfg =
+        MdConfig {
+            integrator: match p.cfg.integrator {
+                IntegratorSer::Leapfrog { thermostat } => Integrator::Leapfrog { thermostat },
+                IntegratorSer::VerletVelocity { thermostat } => {
+                    Integrator::VerletVelocity { thermostat }
+                }
+                IntegratorSer::LangevinMiddle { gamma } => Integrator::LangevinMiddle { gamma },
+            },
+            zero_com_drift: p.cfg.zero_com_drift,
+            com_motion_removal: match p.cfg.com_motion_removal {
+                ComMotionSer::Linear => ComMotionRemoval::Linear,
+                ComMotionSer::Angular => ComMotionRemoval::Angular,
+                ComMotionSer::LinearAccelerationCorrection => {
+                    ComMotionRemoval::LinearAccelerationCorrection
+                }
+                ComMotionSer::None => ComMotionRemoval::None,
+            },
+            com_removal_interval: p.cfg.com_removal_interval,
+            temp_target: p.cfg.temp_target,
+            temp_target_solute: p.cfg.temp_target_solute,
+            barostat_cfg: p.cfg.barostat_cfg.map(
+                |(pressure_target, tau, solvent_compressibility)| BarostatCfg {
+                    pressure_target,
+                    tau,
+                    solvent_compressibility,
+                },
+            ),
+            hydrogen_constraint: match p.cfg.hydrogen_constraint {
+                HydrogenConstraintSer::Linear { order, iter } => {
+                    HydrogenConstraint::Linear { order, iter }
+                }
+                HydrogenConstraintSer::Shake { shake_tolerance } => {
+                    HydrogenConstraint::Shake { shake_tolerance }
+                }
+                HydrogenConstraintSer::Flexible => HydrogenConstraint::Flexible,
+            },
+            snapshot_handlers: SnapshotHandlers::none(),
+            sim_box: match p.cfg.sim_box {
+                SimBoxInitSer::Pad(pad) => SimBoxInit::Pad(pad),
+                SimBoxInitSer::Fixed((lo, hi)) => SimBoxInit::Fixed((lo.into(), hi.into())),
+            },
+            solvent: if p.cfg.has_water {
+                Solvent::WaterOpc
+            } else {
+                Solvent::None
+            },
+            max_init_relaxation_iters: p.cfg.max_init_relaxation_iters,
+            energy_minimization_tolerance: p.cfg.energy_minimization_tolerance,
+            neighbor_skin: p.cfg.neighbor_skin,
+            skip_water_pbc_filter: p.cfg.skip_water_pbc_filter,
+            spme_mesh_spacing: p.cfg.spme_mesh_spacing,
+            spme_alpha: p.cfg.spme_alpha,
+            coulomb_cutoff: p.cfg.coulomb_cutoff,
+            lj_cutoff: p.cfg.lj_cutoff,
+            recenter_sim_box: p.cfg.recenter_sim_box,
+            salt_concentration_m: p.cfg.salt_concentration_m,
+            divalent_salts: p
+                .cfg
+                .divalent_salts
+                .into_iter()
+                .map(|(ds, m)| {
+                    let d = match ds {
+                        DivalentSaltSer::Mg => DivalentSalt::Mg,
+                        DivalentSaltSer::Ca => DivalentSalt::Ca,
+                        DivalentSaltSer::Sr => DivalentSalt::Sr,
+                        DivalentSaltSer::Ba => DivalentSalt::Ba,
+                    };
+                    (d, m)
+                })
+                .collect(),
+            efield: p.cfg.efield,
+            efield_omega: p.cfg.efield_omega,
+            overrides: MdOverrides {
+                skip_water_relaxation: ob[0],
+                skip_counterion_insertion: ob[1],
+                bonded_disabled: ob[2],
+                coulomb_disabled: ob[3],
+                lj_disabled: ob[4],
+                long_range_recip_disabled: ob[5],
+                skip_water_thermostat: ob[6],
+                snapshots_during_equilibration: ob[7],
+                snapshots_during_energy_min: ob[8],
+                // Timing-only diagnostic; never persisted, off on restore.
+                dense_phase_timing: false,
+                water_simd: None,
+                water_ww_simd: None,
+                water_ww_sparse: false,
+            },
+            ..Default::default()
+        };
 
     let atoms: Vec<AtomDynamics> = p
         .atoms
@@ -889,7 +889,12 @@ fn restore_engine_and_session(
     state.rebuild_runtime_caches(&dev);
 
     let topology = crate::system::SystemTopology {
-        components: vec![crate::system::ComponentTopology { id: "protein".into(), kind: crate::system::ComponentKind::Protein, molecule_index: 0, atom_indices: (0..state.solute_atom_count).collect() }],
+        components: vec![crate::system::ComponentTopology {
+            id: "protein".into(),
+            kind: crate::system::ComponentKind::Protein,
+            molecule_index: 0,
+            atom_indices: (0..state.solute_atom_count).collect(),
+        }],
         atom_to_component: vec![0; state.solute_atom_count],
         protein: Some(topology),
     };
@@ -1054,7 +1059,10 @@ mod tests {
 
         let cfg = MdConfig {
             solvent: Solvent::None,
-            sim_box: SimBoxInit::Fixed((Vec3::new(-25.0, -25.0, -25.0), Vec3::new(25.0, 25.0, 25.0))),
+            sim_box: SimBoxInit::Fixed((
+                Vec3::new(-25.0, -25.0, -25.0),
+                Vec3::new(25.0, 25.0, 25.0),
+            )),
             ..Default::default()
         };
 
@@ -1075,24 +1083,29 @@ mod tests {
         SpiceEngine {
             state,
             topology: crate::system::SystemTopology {
-                components: vec![crate::system::ComponentTopology { id: "protein".into(), kind: crate::system::ComponentKind::Protein, molecule_index: 0, atom_indices: vec![0, 1] }],
+                components: vec![crate::system::ComponentTopology {
+                    id: "protein".into(),
+                    kind: crate::system::ComponentKind::Protein,
+                    molecule_index: 0,
+                    atom_indices: vec![0, 1],
+                }],
                 atom_to_component: vec![0, 0],
                 protein: Some(ProteinTopology {
-                sequence: "AA".into(),
-                residues: vec![ResidueInfo {
-                    seq_id: 1,
-                    one_letter: 'A',
-                    atom_indices: vec![0, 1],
-                    atom_names: vec!["CA".into(), "CB".into()],
-                    chain_id: "A".into(),
-                    is_nterm: true,
-                    is_cterm: true,
-                }],
-                ca_indices: vec![0],
-                n_indices: vec![],
-                c_indices: vec![],
-                o_indices: vec![],
-                heavy_indices: vec![0, 1],
+                    sequence: "AA".into(),
+                    residues: vec![ResidueInfo {
+                        seq_id: 1,
+                        one_letter: 'A',
+                        atom_indices: vec![0, 1],
+                        atom_names: vec!["CA".into(), "CB".into()],
+                        chain_id: "A".into(),
+                        is_nterm: true,
+                        is_cterm: true,
+                    }],
+                    ca_indices: vec![0],
+                    n_indices: vec![],
+                    c_indices: vec![],
+                    o_indices: vec![],
+                    heavy_indices: vec![0, 1],
                 }),
             },
             env: EnvParams {

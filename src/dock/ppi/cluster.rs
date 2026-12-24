@@ -108,9 +108,7 @@ pub(super) fn cluster_with_reserve(
 
     let mut active = vec![true; m];
     let mut owner: Vec<Option<usize>> = vec![None; m];
-    let mut uniform_order: Vec<usize> = (0..m)
-        .filter(|&i| hits[i].is_uniform_fallback)
-        .collect();
+    let mut uniform_order: Vec<usize> = (0..m).filter(|&i| hits[i].is_uniform_fallback).collect();
     uniform_order.sort_by(|&a, &b| hits[b].fft_score.total_cmp(&hits[a].fft_score));
     let mut score_order: Vec<usize> = (0..m).collect();
     score_order.sort_by(|&a, &b| hits[b].fft_score.total_cmp(&hits[a].fft_score));
@@ -218,8 +216,7 @@ pub(super) fn cluster_with_reserve(
                 } else {
                     best_uniform.is_none_or(|(_, old_sep, old_score)| {
                         min_sep > old_sep + 1e-9
-                            || ((min_sep - old_sep).abs() <= 1e-9
-                                && hits[i].fft_score > old_score)
+                            || ((min_sep - old_sep).abs() <= 1e-9 && hits[i].fft_score > old_score)
                     })
                 };
                 if better {
@@ -243,7 +240,9 @@ pub(super) fn cluster_with_reserve(
                     (t[2] / BLOCK_A).floor() as i64,
                 ]
             };
-            let reserve_index = clusters.len().saturating_sub(max_clusters.saturating_sub(reserve));
+            let reserve_index = clusters
+                .len()
+                .saturating_sub(max_clusters.saturating_sub(reserve));
             let target_rank = if reserve <= 1 {
                 score_order.len().saturating_sub(1)
             } else {
@@ -251,9 +250,10 @@ pub(super) fn cluster_with_reserve(
             };
             let rank_window = (score_order.len() / reserve.max(1)).max(1);
             let mut diverse: Option<(usize, usize, f64, f64)> = None;
-            let trace_target = trace_id.and_then(|id| hits.iter().position(|h| h.provenance_id == id));
-            let trace_target_rank = trace_target
-                .and_then(|i| score_order.iter().position(|&j| j == i));
+            let trace_target =
+                trace_id.and_then(|id| hits.iter().position(|h| h.provenance_id == id));
+            let trace_target_rank =
+                trace_target.and_then(|i| score_order.iter().position(|&j| j == i));
             let trace_target_sep = trace_target.map(|i| {
                 clusters
                     .iter()
@@ -330,7 +330,10 @@ pub(super) fn cluster_with_reserve(
                         "STAGE cluster_reserve_choice target={} selected={} selected_rank={} min_sep={:.3} seat={}",
                         trace_id,
                         hits[i].provenance_id,
-                        score_order.iter().position(|&j| j == i).unwrap_or(usize::MAX),
+                        score_order
+                            .iter()
+                            .position(|&j| j == i)
+                            .unwrap_or(usize::MAX),
                         min_sep,
                         clusters.len()
                     );
@@ -437,7 +440,8 @@ pub(super) fn cluster_with_reserve(
     // Add an adaptive quantile supplement so an unrepresented basin is not lost solely
     // because a neighboring score quantile already consumed the seat.
     if effective_reserve > 0 && !active.iter().all(|&is_active| !is_active) {
-        let mut active_snapshot: Vec<usize> = score_order.iter().copied().filter(|&i| active[i]).collect();
+        let mut active_snapshot: Vec<usize> =
+            score_order.iter().copied().filter(|&i| active[i]).collect();
         let isolated_candidates: Vec<usize> = isolated_uniform_indices
             .iter()
             .copied()
@@ -505,7 +509,8 @@ pub(super) fn cluster_with_reserve(
                 }
             }
             if let Some(trace_id) = trace_id {
-                let Some(target_index) = hits.iter().position(|h| h.provenance_id == trace_id) else {
+                let Some(target_index) = hits.iter().position(|h| h.provenance_id == trace_id)
+                else {
                     continue;
                 };
                 if active_snapshot[start..end].contains(&target_index) {
@@ -527,13 +532,7 @@ pub(super) fn cluster_with_reserve(
                         .fold(f64::INFINITY, f64::min);
                     eprintln!(
                         "STAGE cluster_supplement_probe id={} k={} target_pos={} target_snapshot_pos={} range={}..{} target_sep={:.3}",
-                        trace_id,
-                        k,
-                        target_pos,
-                        target_snapshot_pos,
-                        start,
-                        end,
-                        target_sep
+                        trace_id, k, target_pos, target_snapshot_pos, start, end, target_sep
                     );
                 }
             }
@@ -565,8 +564,10 @@ pub(super) fn cluster_with_reserve(
                         .iter()
                         .position(|&j| j == i)
                         .unwrap_or(usize::MAX);
-                    new_rank.abs_diff(selection_target_pos) < old_rank.abs_diff(selection_target_pos)
-                        || (new_rank.abs_diff(selection_target_pos) == old_rank.abs_diff(selection_target_pos)
+                    new_rank.abs_diff(selection_target_pos)
+                        < old_rank.abs_diff(selection_target_pos)
+                        || (new_rank.abs_diff(selection_target_pos)
+                            == old_rank.abs_diff(selection_target_pos)
                             && (min_sep > choice.map_or(f64::NEG_INFINITY, |(_, sep)| sep)
                                 || hits[i].fft_score > hits[old_i].fft_score))
                 });
@@ -574,14 +575,22 @@ pub(super) fn cluster_with_reserve(
                     choice = Some((i, min_sep));
                 }
             }
-            let Some((ci, min_sep)) = choice else { continue };
+            let Some((ci, min_sep)) = choice else {
+                continue;
+            };
             if let Some(trace_id) = trace_id {
                 eprintln!(
                     "STAGE cluster_supplement_choice target={} selected={} selected_snapshot_pos={} target_snapshot_pos={} selection_target_pos={} k={} min_sep={:.3}",
                     trace_id,
                     hits[ci].provenance_id,
-                    active_snapshot.iter().position(|&j| j == ci).unwrap_or(usize::MAX),
-                    hits.iter().position(|h| h.provenance_id == trace_id).and_then(|target| active_snapshot.iter().position(|&j| j == target)).unwrap_or(usize::MAX),
+                    active_snapshot
+                        .iter()
+                        .position(|&j| j == ci)
+                        .unwrap_or(usize::MAX),
+                    hits.iter()
+                        .position(|h| h.provenance_id == trace_id)
+                        .and_then(|target| active_snapshot.iter().position(|&j| j == target))
+                        .unwrap_or(usize::MAX),
                     selection_target_pos,
                     k,
                     min_sep

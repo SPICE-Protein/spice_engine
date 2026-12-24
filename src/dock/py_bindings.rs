@@ -14,8 +14,8 @@ use super::ppi::{
     evaluate_dockq,
 };
 use super::{
-    AutoFlexConfig, DockConfig, IfdConfig, Ligand, Pose, ScoringKind, auto_flex_from_engine,
-    dock, dock_induced_fit, write_mol_dock_bundle, write_ppi_dock_bundle,
+    AutoFlexConfig, DockConfig, IfdConfig, Ligand, Pose, ScoringKind, auto_flex_from_engine, dock,
+    dock_induced_fit, write_mol_dock_bundle, write_ppi_dock_bundle,
 };
 use crate::engine::SpiceEngine;
 use crate::pocket::calculate_engine_pockets;
@@ -262,7 +262,8 @@ pub(crate) fn finish_mol_dock(
 
     if let Some(dir) = export_dir {
         let stem = export_stem.unwrap_or("docked");
-        write_mol_dock_bundle(Path::new(dir), stem, rec, lig, &poses, poses.len()).map_err(py_io)?;
+        write_mol_dock_bundle(Path::new(dir), stem, rec, lig, &poses, poses.len())
+            .map_err(py_io)?;
     }
 
     Ok(poses
@@ -333,11 +334,7 @@ pub fn dock_molecule(
     cfg.dump_features = dump_features.map(std::path::PathBuf::from);
 
     let poses = dock(&rec, &lig, &cfg);
-    let stem = export_stem.or_else(|| {
-        Path::new(ligand_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-    });
+    let stem = export_stem.or_else(|| Path::new(ligand_path).file_stem().and_then(|s| s.to_str()));
     finish_mol_dock(&rec, &lig, poses, gnina, export_dir, stem)
 }
 
@@ -424,8 +421,16 @@ pub fn dock_protein_protein(
     let poses = run_ppi(&rec, &lig, &cfg);
     if let Some(dir) = export_dir {
         let stem = export_stem.unwrap_or("ppi_docked");
-        write_ppi_dock_bundle(Path::new(dir), stem, &rec, &lig, &poses, poses.len().min(10), None)
-            .map_err(py_io)?;
+        write_ppi_dock_bundle(
+            Path::new(dir),
+            stem,
+            &rec,
+            &lig,
+            &poses,
+            poses.len().min(10),
+            None,
+        )
+        .map_err(py_io)?;
     }
 
     Ok(poses.iter().map(PyPpiPose::from).collect())
@@ -490,7 +495,9 @@ pub(crate) fn engine_dock_ligand(
     } else {
         let pockets = calculate_engine_pockets(engine, 1.0);
         if pockets.is_empty() {
-            return Err(py_val("no binding pockets detected; pass center=[x,y,z] explicitly"));
+            return Err(py_val(
+                "no binding pockets detected; pass center=[x,y,z] explicitly",
+            ));
         }
         let idx = pocket_index.unwrap_or(1);
         if idx == 0 || idx > pockets.len() {
@@ -531,11 +538,7 @@ pub(crate) fn engine_dock_ligand(
         (rec, lig, poses)
     };
 
-    let stem = export_stem.or_else(|| {
-        Path::new(ligand_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-    });
+    let stem = export_stem.or_else(|| Path::new(ligand_path).file_stem().and_then(|s| s.to_str()));
     finish_mol_dock(&rec, &lig, poses, gnina, export_dir, stem)
 }
 
@@ -576,8 +579,16 @@ pub(crate) fn engine_dock_protein(
     let poses = run_ppi(&rec, &lig, &cfg);
     if let Some(dir) = export_dir {
         let stem = export_stem.unwrap_or("ppi_docked");
-        write_ppi_dock_bundle(Path::new(dir), stem, &rec, &lig, &poses, poses.len().min(10), None)
-            .map_err(py_io)?;
+        write_ppi_dock_bundle(
+            Path::new(dir),
+            stem,
+            &rec,
+            &lig,
+            &poses,
+            poses.len().min(10),
+            None,
+        )
+        .map_err(py_io)?;
     }
 
     Ok(poses.iter().map(PyPpiPose::from).collect())

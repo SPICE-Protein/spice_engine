@@ -4,22 +4,25 @@ use std::path::Path;
 use bio_files::MmCif;
 use lin_alg::f32::Vec3;
 use spice_engine::engine::md_core::ComputationDevice;
+use spice_engine::engine::md_core::SimBox;
 use spice_engine::engine::md_core::alchemical::{
     AlchemicalLegConfig, BoreschAnchors, BoreschRestraint, KB_KCAL_MOL_K, LambdaWindow,
     V0_ANGSTROM3, combine_abfe_cycle, free_energy_bar, free_energy_fep_backward,
     free_energy_fep_forward, free_energy_mbar_kcal, free_energy_ti, run_decoupling_leg,
     run_restraint_leg, statistical_inefficiency,
 };
-use spice_engine::engine::md_core::SimBox;
 use spice_engine::env::EnvParams;
-use spice_engine::engine::md_core::params::FfParamSet;
+use spice_engine::forcefield::parameters::FfParamSet;
 use spice_engine::{BuildOptions, build_system};
 
 struct Lcg(u64);
 
 impl Lcg {
     fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0
     }
     fn next_f64(&mut self) -> f64 {
@@ -43,7 +46,9 @@ fn harmonic_oscillator_fep_bar_mbar_ti_exact() {
     let mut samples: Vec<Vec<f64>> = Vec::new();
     for &k in &ks {
         let sigma = (kbt / k).sqrt();
-        let xs: Vec<f64> = (0..n_per_state).map(|_| sigma * rng.next_normal()).collect();
+        let xs: Vec<f64> = (0..n_per_state)
+            .map(|_| sigma * rng.next_normal())
+            .collect();
         samples.push(xs);
     }
 
@@ -143,7 +148,10 @@ fn harmonic_oscillator_fep_bar_mbar_ti_exact() {
         })
         .collect();
     let ti_val = free_energy_ti(&ti_windows).unwrap();
-    assert!((ti_val - exact_02).abs() < 0.03, "TI {ti_val} vs exact {exact_02}");
+    assert!(
+        (ti_val - exact_02).abs() < 0.03,
+        "TI {ti_val} vs exact {exact_02}"
+    );
 }
 
 #[test]
@@ -181,12 +189,12 @@ fn boresch_forces_match_finite_difference_and_eq32() {
 
     // Equilibrium positions (well-conditioned non-collinear angles)
     let eq_pos = vec![
-        Vec3::new(0.0, 0.0, 0.0),     // r1
-        Vec3::new(0.0, 1.5, 0.2),     // r2
-        Vec3::new(-1.3, 1.8, 0.9),    // r3
-        Vec3::new(5.0, 0.4, 0.2),     // l1
-        Vec3::new(5.2, 0.6, 1.7),     // l2
-        Vec3::new(6.5, 1.4, 2.0),     // l3
+        Vec3::new(0.0, 0.0, 0.0),  // r1
+        Vec3::new(0.0, 1.5, 0.2),  // r2
+        Vec3::new(-1.3, 1.8, 0.9), // r3
+        Vec3::new(5.0, 0.4, 0.2),  // l1
+        Vec3::new(5.2, 0.6, 1.7),  // l2
+        Vec3::new(6.5, 1.4, 2.0),  // l3
     ];
     let rest = BoreschRestraint::from_positions(anchors, &eq_pos, &cell, 10.0, 10.0).unwrap();
 
@@ -195,12 +203,8 @@ fn boresch_forces_match_finite_difference_and_eq32() {
     let kbt = KB_KCAL_MOL_K * temp_k;
     let pre = (8.0 * PI * PI * V0_ANGSTROM3)
         / (rest.r0 * rest.r0 * rest.theta_a0.sin() * rest.theta_b0.sin());
-    let k_prod = rest.k_r
-        * rest.k_theta_a
-        * rest.k_theta_b
-        * rest.k_phi_a
-        * rest.k_phi_b
-        * rest.k_phi_c;
+    let k_prod =
+        rest.k_r * rest.k_theta_a * rest.k_theta_b * rest.k_phi_a * rest.k_phi_b * rest.k_phi_c;
     let expected_dg = -kbt * (pre * k_prod.sqrt() / (2.0 * PI * kbt).powi(3)).ln();
     let got_dg = rest.analytical_correction_off(temp_k).unwrap();
     assert!((got_dg - expected_dg).abs() < 1e-10);
@@ -275,8 +279,8 @@ fn end_to_end_mdstate_decoupling_and_restraint_smoke() {
         temp_k: 298.15,
     };
 
-    let dec = run_decoupling_leg(&mut engine.state, &engine.dev, 0, &cfg)
-        .expect("decoupling leg smoke");
+    let dec =
+        run_decoupling_leg(&mut engine.state, &engine.dev, 0, &cfg).expect("decoupling leg smoke");
     assert!(dec.ti.free_energy.is_finite());
     assert!(dec.bar_total.is_finite());
     assert!(dec.mbar.delta_f.is_finite());
@@ -292,7 +296,8 @@ fn end_to_end_mdstate_decoupling_and_restraint_smoke() {
         l3: 12,
     };
     let pos: Vec<Vec3> = engine.state.atoms.iter().map(|a| a.posit).collect();
-    if let Ok(rest) = BoreschRestraint::from_positions(anchors, &pos, &engine.state.cell, 5.0, 5.0) {
+    if let Ok(rest) = BoreschRestraint::from_positions(anchors, &pos, &engine.state.cell, 5.0, 5.0)
+    {
         let rleg = run_restraint_leg(&mut engine.state, &engine.dev, 0, &rest, &cfg)
             .expect("restraint leg smoke");
         let off = rest.analytical_correction_off(298.15).unwrap();

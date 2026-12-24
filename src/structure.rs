@@ -289,11 +289,22 @@ mod tests {
         let mut s = StructureInput::default();
         for k in 0..n {
             let res_seq = start + k;
-            for (name, e, dx) in
-                [("N", el("N"), 0.0f32), ("CA", el("C"), 1.5), ("C", el("C"), 2.5), ("CB", el("C"), 3.5)]
-            {
-                s.push(AtomInput::new("A", res_seq, "ALA", name, e,
-                                      dx + 10.0 * k as f32, 5.0, 5.0));
+            for (name, e, dx) in [
+                ("N", el("N"), 0.0f32),
+                ("CA", el("C"), 1.5),
+                ("C", el("C"), 2.5),
+                ("CB", el("C"), 3.5),
+            ] {
+                s.push(AtomInput::new(
+                    "A",
+                    res_seq,
+                    "ALA",
+                    name,
+                    e,
+                    dx + 10.0 * k as f32,
+                    5.0,
+                    5.0,
+                ));
             }
         }
         s
@@ -312,10 +323,18 @@ mod tests {
             let m = atoms_to_mmcif(&input_with_auth(start, 324)).expect("build");
             assert_eq!(m.chains.len(), 1, "chain vanished for auth start {start}");
             let c = &m.chains[0];
-            assert_eq!(c.residue_sns.len(), 324, "residue wiring for auth start {start}");
+            assert_eq!(
+                c.residue_sns.len(),
+                324,
+                "residue wiring for auth start {start}"
+            );
             assert_eq!(c.residue_sns.first().copied(), Some(1));
             assert_eq!(c.residue_sns.last().copied(), Some(324));
-            assert_eq!(c.atom_sns.len(), 324 * 4, "atom wiring for auth start {start}");
+            assert_eq!(
+                c.atom_sns.len(),
+                324 * 4,
+                "atom wiring for auth start {start}"
+            );
         }
     }
 }

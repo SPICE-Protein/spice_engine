@@ -4,7 +4,8 @@ use std::thread;
 
 use spice_engine::checkpoint::load_checkpoint;
 use spice_engine::command::{
-    CallbackAction, CommandReport, CommandSession, OpenArgs, RuntimeEvent, expand_vars, split_semicolons,
+    CallbackAction, CommandReport, CommandSession, OpenArgs, RuntimeEvent, expand_vars,
+    split_semicolons,
 };
 use spice_engine::engine::SpiceEngine;
 use spice_engine::forcefield::parameters::FfParamSet;
@@ -400,7 +401,11 @@ impl WorkerState {
     fn step_with_callbacks(&mut self) -> Option<spice_engine::engine::StepResult> {
         let engine = self.engine.as_mut()?;
         let next_step = engine.state.step_count + 1;
-        match self.session.callbacks.dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine) {
+        match self
+            .session
+            .callbacks
+            .dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine)
+        {
             CallbackAction::Continue => {}
             CallbackAction::Stop(reason) => {
                 self.crashed = Some(format!("callback stopped run: {reason}"));
@@ -412,7 +417,13 @@ impl WorkerState {
             }
         }
         let result = engine.step(None);
-        match self.session.callbacks.dispatch(&RuntimeEvent::AfterStep { step: result.step_count, crashed: result.crashed }, engine) {
+        match self.session.callbacks.dispatch(
+            &RuntimeEvent::AfterStep {
+                step: result.step_count,
+                crashed: result.crashed,
+            },
+            engine,
+        ) {
             CallbackAction::Continue => Some(result),
             CallbackAction::Stop(reason) => {
                 self.crashed = Some(format!("callback stopped run: {reason}"));
@@ -588,7 +599,12 @@ pub(super) fn spawn_worker(
                             sr.crash_reason.as_deref().unwrap_or("unknown")
                         )));
                     }
-                    if sr.crashed || state.engine.as_ref().is_some_and(|eng| eng.state.step_count % 5 == 0) {
+                    if sr.crashed
+                        || state
+                            .engine
+                            .as_ref()
+                            .is_some_and(|eng| eng.state.step_count % 5 == 0)
+                    {
                         let snap = make_snapshot(
                             state.engine.as_ref(),
                             &state.session,

@@ -163,7 +163,13 @@ fn flatten_child(
             }
         }
     }
-    flat.specs.push(Spec { parent: Some(parent), kind, atoms, axis_from: Some(from), origin });
+    flat.specs.push(Spec {
+        parent: Some(parent),
+        kind,
+        atoms,
+        axis_from: Some(from),
+        origin,
+    });
     for c in &node.children {
         let Some(&f) = ser2ref.get(&c.from) else {
             return err(format!("branch atom {} not found", c.from));
@@ -184,7 +190,11 @@ impl Ligand {
 
     /// Ligand plus flexible receptor residues. `rec` supplies neighbours for XS typing and is
     /// the rigid part of the receptor (without the flexible side chains).
-    pub fn from_pdbqt_flex(text: &str, flex_text: &str, rec: &Receptor) -> Result<Self, ParseError> {
+    pub fn from_pdbqt_flex(
+        text: &str,
+        flex_text: &str,
+        rec: &Receptor,
+    ) -> Result<Self, ParseError> {
         let flex = parse_flex_trees(flex_text)?;
         Self::build(parse_ligand_tree(text)?, &flex, Some(rec))
     }
@@ -205,7 +215,11 @@ impl Ligand {
 
     fn build(lt: PTree, flex: &[PTree], rec: Option<&Receptor>) -> Result<Self, ParseError> {
         // ---- ligand
-        let mut lig = Flat { mov: Vec::new(), inflex: Vec::new(), specs: Vec::new() };
+        let mut lig = Flat {
+            mov: Vec::new(),
+            inflex: Vec::new(),
+            specs: Vec::new(),
+        };
         let mut ser2ref: HashMap<u32, R> = HashMap::new();
         let mut root_atoms = Vec::new();
         for (serial, a) in &lt.root.atoms {
@@ -213,15 +227,27 @@ impl Ligand {
             root_atoms.push(lig.mov.len() - 1);
             ser2ref.insert(*serial, R::Mov(lig.mov.len() - 1));
         }
-        lig.specs.push(Spec { parent: None, kind: Kind::Rigid, atoms: root_atoms, axis_from: None, origin: None });
+        lig.specs.push(Spec {
+            parent: None,
+            kind: Kind::Rigid,
+            atoms: root_atoms,
+            axis_from: None,
+            origin: None,
+        });
         for c in &lt.root.children {
-            let f = *ser2ref.get(&c.from).ok_or_else(|| ParseError(format!("atom {} missing", c.from)))?;
+            let f = *ser2ref
+                .get(&c.from)
+                .ok_or_else(|| ParseError(format!("atom {} missing", c.from)))?;
             flatten_child(&mut lig, &c.node, f, c.to, 0, Kind::Child, 0, &mut ser2ref)?;
         }
         let n_ligand = lig.mov.len();
 
         // ---- flexible residues
-        let mut fx = Flat { mov: Vec::new(), inflex: Vec::new(), specs: Vec::new() };
+        let mut fx = Flat {
+            mov: Vec::new(),
+            inflex: Vec::new(),
+            specs: Vec::new(),
+        };
         for res in flex {
             let mut s2r: HashMap<u32, R> = HashMap::new();
             for (serial, a) in &res.root.atoms {
@@ -229,10 +255,21 @@ impl Ligand {
                 s2r.insert(*serial, R::Inf(fx.inflex.len() - 1));
             }
             for c in &res.root.children {
-                let f = *s2r.get(&c.from).ok_or_else(|| ParseError(format!("atom {} missing", c.from)))?;
+                let f = *s2r
+                    .get(&c.from)
+                    .ok_or_else(|| ParseError(format!("atom {} missing", c.from)))?;
                 // frame parent is irrelevant for AxisRoot (no parent); use 0 as placeholder
                 let at = fx.specs.len();
-                flatten_child(&mut fx, &c.node, f, c.to, 0, Kind::AxisRoot, n_ligand, &mut s2r)?;
+                flatten_child(
+                    &mut fx,
+                    &c.node,
+                    f,
+                    c.to,
+                    0,
+                    Kind::AxisRoot,
+                    n_ligand,
+                    &mut s2r,
+                )?;
                 fx.specs[at].parent = None;
             }
         }
@@ -261,22 +298,38 @@ impl Ligand {
         let mut axis_pairs: Vec<(usize, usize)> = Vec::new(); // (axis_from, origin) ext indices
         for (fi, s) in all_specs.iter().enumerate() {
             let coords_of = |i: usize| -> Vec3 {
-                if i < n_mov { rc(&atoms[i]) } else { rc(&inflex[i - n_mov]) }
+                if i < n_mov {
+                    rc(&atoms[i])
+                } else {
+                    rc(&inflex[i - n_mov])
+                }
             };
             let parent = if fi >= n_lig_frames && s.kind == Kind::AxisRoot {
                 None
             } else {
                 s.parent
             };
-            let parent = parent.map(|p| if fi >= n_lig_frames { p + n_lig_frames } else { p });
+            let parent = parent.map(|p| {
+                if fi >= n_lig_frames {
+                    p + n_lig_frames
+                } else {
+                    p
+                }
+            });
             let (origin0, axis0, ap) = match s.kind {
                 Kind::Rigid => {
-                    let first = *s.atoms.first().ok_or_else(|| ParseError("empty ROOT".into()))?;
+                    let first = *s
+                        .atoms
+                        .first()
+                        .ok_or_else(|| ParseError("empty ROOT".into()))?;
                     (coords_of(first), [0.0, 0.0, 1.0], (usize::MAX, usize::MAX))
                 }
                 _ => {
                     let a = resolve(s.axis_from.unwrap());
-                    let b = resolve(s.origin.ok_or_else(|| ParseError("branch origin atom missing".into()))?);
+                    let b = resolve(
+                        s.origin
+                            .ok_or_else(|| ParseError("branch origin atom missing".into()))?,
+                    );
                     let d = sub(coords_of(b), coords_of(a));
                     let n = norm(d);
                     if n < EPS {
@@ -294,7 +347,14 @@ impl Ligand {
                 tors += 1;
                 Some(tors - 1)
             };
-            frames.push(Frame { parent, kind: s.kind, origin0, axis0, atoms: s.atoms.clone(), tors_idx });
+            frames.push(Frame {
+                parent,
+                kind: s.kind,
+                origin0,
+                axis0,
+                atoms: s.atoms.clone(),
+                tors_idx,
+            });
         }
 
         let mut frame_of = vec![usize::MAX; n_mov];
@@ -329,7 +389,9 @@ impl Ligand {
         }
         let frame_id = |i: usize| if i < n_mov { frame_of[i] } else { usize::MAX };
         let non_variable = |i: usize, j: usize| {
-            frame_id(i) == frame_id(j) || fixed.contains(&norm2(i, j)) || rotatable.contains(&norm2(i, j))
+            frame_id(i) == frame_id(j)
+                || fixed.contains(&norm2(i, j))
+                || rotatable.contains(&norm2(i, j))
         };
 
         // ---- typing (using mobility-filtered covalent bonds)
@@ -349,7 +411,13 @@ impl Ligand {
             if let Some(r) = rec {
                 local_atoms.extend(r.atoms.iter().cloned());
             }
-            let map = |l: usize| if l < n_flex { n_ligand + l } else { n_mov + (l - n_flex) };
+            let map = |l: usize| {
+                if l < n_flex {
+                    n_ligand + l
+                } else {
+                    n_mov + (l - n_flex)
+                }
+            };
             let b = assign_bonds_filtered(&local_atoms, |l, m| {
                 if l < n_local && m < n_local {
                     non_variable(map(l), map(m))
@@ -376,7 +444,11 @@ impl Ligand {
         // ---- keys / types over extended indices
         let mut keys = Vec::with_capacity(ext);
         for a in atoms.iter().chain(inflex.iter()) {
-            keys.push(AtomKey { ad: a.ad, xs: a.xs, charge: a.charge });
+            keys.push(AtomKey {
+                ad: a.ad,
+                xs: a.xs,
+                charge: a.charge,
+            });
         }
         let xs: Vec<u8> = atoms.iter().map(|a| a.xs).collect();
 
@@ -420,9 +492,8 @@ impl Ligand {
             let hi = closure_neighbors(i);
             let mut nbj = vec![j];
             nbj.extend(ext_bonds[j].iter().copied());
-            nbj.iter().any(|&k| {
-                ad_is_glue_carbon(ad_of(k)) && hi[(ad_of(k) - AD_CG0) as usize]
-            })
+            nbj.iter()
+                .any(|&k| ad_is_glue_carbon(ad_of(k)) && hi[(ad_of(k) - AD_CG0) as usize])
         };
         let is_glue_pair = |i: usize, j: usize| -> bool {
             let (t1, t2) = (ad_of(i), ad_of(j));
@@ -475,7 +546,12 @@ impl Ligand {
         }
 
         // ---- conf_independent_inputs::num_tors (ligand only)
-        let heavy_bonded = |i: usize| ext_bonds[i].iter().filter(|&&j| !atoms[j].is_hydrogen()).count();
+        let heavy_bonded = |i: usize| {
+            ext_bonds[i]
+                .iter()
+                .filter(|&&j| !atoms[j].is_hydrogen())
+                .count()
+        };
         let mut num_tors = 0.0;
         for i in 0..n_ligand {
             if atoms[i].is_hydrogen() {
@@ -551,7 +627,9 @@ impl Ligand {
     pub fn num_atoms(&self) -> usize {
         self.atoms.len()
     }
-    pub(crate) fn num_frames(&self) -> usize { self.frames.len() }
+    pub(crate) fn num_frames(&self) -> usize {
+        self.frames.len()
+    }
     pub fn dof(&self) -> usize {
         6 + self.n_tors
     }
@@ -561,7 +639,11 @@ impl Ligand {
 
     /// Conformation reproducing the input coordinates.
     pub fn initial_conf(&self) -> Conf {
-        Conf { pos: self.frames[0].origin0, q: QT_IDENTITY, tors: vec![0.0; self.n_tors] }
+        Conf {
+            pos: self.frames[0].origin0,
+            q: QT_IDENTITY,
+            tors: vec![0.0; self.n_tors],
+        }
     }
 
     pub fn new_state(&self) -> State {
@@ -637,15 +719,28 @@ impl Ligand {
     }
 
     /// Convert atom gradients using caller-owned frame scratch buffers.
-    pub fn derivative_into(&self, st: &State, out: &mut [f64], force: &mut [[f64; 3]], torque: &mut [[f64; 3]]) {
+    pub fn derivative_into(
+        &self,
+        st: &State,
+        out: &mut [f64],
+        force: &mut [[f64; 3]],
+        torque: &mut [[f64; 3]],
+    ) {
         let m = self.frames.len();
         debug_assert!(force.len() >= m && torque.len() >= m);
-        for x in &mut force[..m] { *x = [0.0; 3]; }
-        for x in &mut torque[..m] { *x = [0.0; 3]; }
+        for x in &mut force[..m] {
+            *x = [0.0; 3];
+        }
+        for x in &mut torque[..m] {
+            *x = [0.0; 3];
+        }
         for (fi, f) in self.frames.iter().enumerate() {
             for &i in &f.atoms {
                 force[fi] = add(force[fi], st.grad[i]);
-                torque[fi] = add(torque[fi], cross(sub(st.coords[i], st.origin[fi]), st.grad[i]));
+                torque[fi] = add(
+                    torque[fi],
+                    cross(sub(st.coords[i], st.origin[fi]), st.grad[i]),
+                );
             }
         }
         for fi in (0..m).rev() {
@@ -684,13 +779,21 @@ impl PairSet {
     pub fn new(lig: &Ligand, kind: ScoringKind) -> Self {
         let mut pre = ModelPre::new(kind);
         let mut mk = |v: &Vec<(usize, usize)>| -> Vec<Kernel> {
-            v.iter().map(|&(a, b)| pre.kernel(lig.keys[a], lig.keys[b])).collect()
+            v.iter()
+                .map(|&(a, b)| pre.kernel(lig.keys[a], lig.keys[b]))
+                .collect()
         };
         let l = mk(&lig.pairs.lig);
         let i = mk(&lig.pairs.inter);
         let o = mk(&lig.pairs.other);
         let g = mk(&lig.pairs.glue);
-        PairSet { pre, lig: l, inter: i, other: o, glue: g }
+        PairSet {
+            pre,
+            lig: l,
+            inter: i,
+            other: o,
+            glue: g,
+        }
     }
 
     fn eval_list(
@@ -744,14 +847,32 @@ impl PairSet {
     }
     /// Ligand–flex pair energy (`model::eval_inter`).
     pub fn eval_inter(&self, l: &Ligand, st: &State, v: f64) -> f64 {
-        self.eval_list(&l.pairs.inter, &self.inter, &st.coords, v, self.pre.cutoff_sqr)
+        self.eval_list(
+            &l.pairs.inter,
+            &self.inter,
+            &st.coords,
+            v,
+            self.pre.cutoff_sqr,
+        )
     }
     /// flex–flex / flex–inflex energy (`model::evalo`).
     pub fn eval_other(&self, l: &Ligand, st: &State, v: f64) -> f64 {
-        self.eval_list(&l.pairs.other, &self.other, &st.coords, v, self.pre.cutoff_sqr)
+        self.eval_list(
+            &l.pairs.other,
+            &self.other,
+            &st.coords,
+            v,
+            self.pre.cutoff_sqr,
+        )
     }
     pub fn eval_glue(&self, l: &Ligand, st: &State, v: f64) -> f64 {
-        self.eval_list(&l.pairs.glue, &self.glue, &st.coords, v, self.pre.max_cutoff_sqr)
+        self.eval_list(
+            &l.pairs.glue,
+            &self.glue,
+            &st.coords,
+            v,
+            self.pre.max_cutoff_sqr,
+        )
     }
 
     /// All pair terms with gradients added to `st.grad`; returns the summed energy

@@ -58,15 +58,26 @@ fn ad_for_metal(sym: &str) -> Option<u8> {
 }
 
 /// AutoDock type for one atom, from the molecular graph.
-fn ligand_ad_type(i: usize, atoms: &[MolAtom], nb: &[Vec<(usize, Order)>]) -> Result<u8, ParseError> {
+fn ligand_ad_type(
+    i: usize,
+    atoms: &[MolAtom],
+    nb: &[Vec<(usize, Order)>],
+) -> Result<u8, ParseError> {
     let a = &atoms[i];
     let ff = a.ff_type.as_deref().unwrap_or("");
     let has_h = nb[i].iter().any(|(j, _)| atoms[*j].symbol == "H");
-    let heavy = nb[i].iter().filter(|(j, _)| atoms[*j].symbol != "H").count();
-    let multiple = nb[i].iter().any(|(_, o)| matches!(o, Order::Double | Order::Triple | Order::Aromatic));
+    let heavy = nb[i]
+        .iter()
+        .filter(|(j, _)| atoms[*j].symbol != "H")
+        .count();
+    let multiple = nb[i]
+        .iter()
+        .any(|(_, o)| matches!(o, Order::Double | Order::Triple | Order::Aromatic));
     Ok(match a.symbol.as_str() {
         "H" => {
-            let polar = nb[i].iter().any(|(j, _)| matches!(atoms[*j].symbol.as_str(), "N" | "O" | "S"));
+            let polar = nb[i]
+                .iter()
+                .any(|(j, _)| matches!(atoms[*j].symbol.as_str(), "N" | "O" | "S"));
             if polar { AD_HD } else { AD_H }
         }
         "C" => {
@@ -77,11 +88,19 @@ fn ligand_ad_type(i: usize, atoms: &[MolAtom], nb: &[Vec<(usize, Order)>]) -> Re
         "N" => {
             let ff_acceptor = matches!(ff, "nb" | "nc" | "nd" | "ne" | "nf" | "n2" | "n1");
             let generic = ff.is_empty() && multiple && heavy <= 2;
-            if !has_h && (ff_acceptor || generic) { AD_NA } else { AD_N }
+            if !has_h && (ff_acceptor || generic) {
+                AD_NA
+            } else {
+                AD_N
+            }
         }
         "O" => AD_OA,
         "S" => {
-            if !has_h && heavy <= 2 { AD_SA } else { AD_S }
+            if !has_h && heavy <= 2 {
+                AD_SA
+            } else {
+                AD_S
+            }
         }
         "P" => AD_P,
         "F" => AD_F,
@@ -110,7 +129,9 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
         nb[b.a].push((b.b, b.order));
         nb[b.b].push((b.a, b.order));
     }
-    let ad: Vec<u8> = (0..n).map(|i| ligand_ad_type(i, atoms, &nb)).collect::<Result<_, _>>()?;
+    let ad: Vec<u8> = (0..n)
+        .map(|i| ligand_ad_type(i, atoms, &nb))
+        .collect::<Result<_, _>>()?;
 
     // charges: merge non-polar hydrogens into their heavy neighbour (AutoDock convention)
     let mut charge: Vec<f64> = atoms.iter().map(|a| a.charge).collect();
@@ -144,7 +165,12 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
         }
         false
     };
-    let heavy_deg = |i: usize| nb[i].iter().filter(|(j, _)| atoms[*j].symbol != "H").count();
+    let heavy_deg = |i: usize| {
+        nb[i]
+            .iter()
+            .filter(|(j, _)| atoms[*j].symbol != "H")
+            .count()
+    };
     let has_triple = |i: usize| nb[i].iter().any(|(_, o)| *o == Order::Triple);
     let is_carbonyl_c = |i: usize| {
         atoms[i].symbol == "C"
@@ -165,7 +191,12 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
         if b.order != Order::Single || atoms[u].symbol == "H" || atoms[v].symbol == "H" {
             continue;
         }
-        if heavy_deg(u) < 2 || heavy_deg(v) < 2 || has_triple(u) || has_triple(v) || is_amide_pair(u, v) {
+        if heavy_deg(u) < 2
+            || heavy_deg(v) < 2
+            || has_triple(u)
+            || has_triple(v)
+            || is_amide_pair(u, v)
+        {
             continue;
         }
         if connected_without(u, v) {
@@ -203,10 +234,18 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
     if groups.len() != rotatable.len() + 1 {
         return err("molecule is not a single connected component");
     }
-    let root = (0..groups.len()).max_by_key(|&g| (groups[g].len(), usize::MAX - groups[g][0])).unwrap();
+    let root = (0..groups.len())
+        .max_by_key(|&g| (groups[g].len(), usize::MAX - groups[g][0]))
+        .unwrap();
 
     let atom_of = |i: usize| -> Atom {
-        Atom { ad: ad[i], xs: XS_NONE, charge: charge[i], coords: atoms[i].pos, non_ad_metal: false }
+        Atom {
+            ad: ad[i],
+            xs: XS_NONE,
+            charge: charge[i],
+            coords: atoms[i].pos,
+            non_ad_metal: false,
+        }
     };
     // build the PTree by walking rotatable bonds away from the root group
     fn build(
@@ -220,7 +259,10 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
         visited: &mut HashSet<usize>,
     ) -> PNode {
         visited.insert(g);
-        let mut node = PNode { atoms: Vec::new(), children: Vec::new() };
+        let mut node = PNode {
+            atoms: Vec::new(),
+            children: Vec::new(),
+        };
         for &i in &groups[g] {
             node.atoms.push((i as u32 + 1, atom_of(i)));
         }
@@ -228,16 +270,41 @@ pub fn tree_from_mol(atoms: &[MolAtom], bonds: &[MolBond]) -> Result<PTree, Pars
         for &i in &groups[g] {
             for &(j, _) in &nb[i] {
                 if rotatable.contains(&(i.min(j), i.max(j))) && !visited.contains(&group[j]) {
-                    let child = build(group[j], Some(i), groups, group, nb, rotatable, atom_of, visited);
-                    node.children.push(PChild { from: i as u32 + 1, to: j as u32 + 1, node: child });
+                    let child = build(
+                        group[j],
+                        Some(i),
+                        groups,
+                        group,
+                        nb,
+                        rotatable,
+                        atom_of,
+                        visited,
+                    );
+                    node.children.push(PChild {
+                        from: i as u32 + 1,
+                        to: j as u32 + 1,
+                        node: child,
+                    });
                 }
             }
         }
         node
     }
     let mut visited = HashSet::new();
-    let root_node = build(root, None, &groups, &group, &nb, &rotatable, &atom_of, &mut visited);
-    Ok(PTree { root: root_node, torsdof: Some(rotatable.len() as u32) })
+    let root_node = build(
+        root,
+        None,
+        &groups,
+        &group,
+        &nb,
+        &rotatable,
+        &atom_of,
+        &mut visited,
+    );
+    Ok(PTree {
+        root: root_node,
+        torsdof: Some(rotatable.len() as u32),
+    })
 }
 
 /// Build a ligand with torsion tree from engine atoms and bonds.
@@ -256,8 +323,15 @@ fn order_of(b: &BondType) -> Order {
 }
 
 /// Torsion tree from `bio_files` atoms + bonds (the data held by `MolDynamics`, Mol2 and SDF).
-pub fn tree_from_generic(atoms: &[AtomGeneric], bonds: &[BondGeneric]) -> Result<PTree, ParseError> {
-    let idx: HashMap<u32, usize> = atoms.iter().enumerate().map(|(i, a)| (a.serial_number, i)).collect();
+pub fn tree_from_generic(
+    atoms: &[AtomGeneric],
+    bonds: &[BondGeneric],
+) -> Result<PTree, ParseError> {
+    let idx: HashMap<u32, usize> = atoms
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.serial_number, i))
+        .collect();
     let mol_atoms: Vec<MolAtom> = atoms
         .iter()
         .map(|a| MolAtom {
@@ -272,14 +346,21 @@ pub fn tree_from_generic(atoms: &[AtomGeneric], bonds: &[BondGeneric]) -> Result
         let (Some(&u), Some(&v)) = (idx.get(&b.atom_0_sn), idx.get(&b.atom_1_sn)) else {
             return err("bond refers to an unknown atom serial");
         };
-        mol_bonds.push(MolBond { a: u, b: v, order: order_of(&b.bond_type) });
+        mol_bonds.push(MolBond {
+            a: u,
+            b: v,
+            order: order_of(&b.bond_type),
+        });
     }
     tree_from_mol(&mol_atoms, &mol_bonds)
 }
 
 /// Ligand from `bio_files` atoms + bonds (the data held by `MolDynamics`, Mol2 and SDF).
 /// `partial_charge` is read in elementary charge units.
-pub fn ligand_from_generic(atoms: &[AtomGeneric], bonds: &[BondGeneric]) -> Result<Ligand, ParseError> {
+pub fn ligand_from_generic(
+    atoms: &[AtomGeneric],
+    bonds: &[BondGeneric],
+) -> Result<Ligand, ParseError> {
     Ligand::from_tree(tree_from_generic(atoms, bonds)?)
 }
 
@@ -328,23 +409,35 @@ pub(crate) fn engine_protein_atoms(
         let a = &state_atoms[i];
         let sym = a.element.to_letter();
         let ff = a.force_field_type.as_str();
-        let has_h = bonds[k].iter().any(|&j| state_atoms[keep[j]].element.to_letter() == "H");
+        let has_h = bonds[k]
+            .iter()
+            .any(|&j| state_atoms[keep[j]].element.to_letter() == "H");
         let ad = match sym.as_str() {
             "H" => {
-                let polar = bonds[k]
-                    .iter()
-                    .any(|&j| matches!(state_atoms[keep[j]].element.to_letter().as_str(), "N" | "O" | "S"));
+                let polar = bonds[k].iter().any(|&j| {
+                    matches!(
+                        state_atoms[keep[j]].element.to_letter().as_str(),
+                        "N" | "O" | "S"
+                    )
+                });
                 if polar { AD_HD } else { AD_H }
             }
             "C" => {
-                if matches!(ff, "CA" | "CB" | "CC" | "CN" | "CR" | "CV" | "CW" | "C*" | "CQ" | "CK" | "CP") {
+                if matches!(
+                    ff,
+                    "CA" | "CB" | "CC" | "CN" | "CR" | "CV" | "CW" | "C*" | "CQ" | "CK" | "CP"
+                ) {
                     AD_A
                 } else {
                     AD_C
                 }
             }
             "N" => {
-                if !has_h && matches!(ff, "NB" | "NC" | "N2") { AD_NA } else { AD_N }
+                if !has_h && matches!(ff, "NB" | "NC" | "N2") {
+                    AD_NA
+                } else {
+                    AD_N
+                }
             }
             "O" => AD_OA,
             "S" => AD_S,
@@ -386,31 +479,55 @@ pub fn receptor_from_engine(engine: &SpiceEngine) -> Result<Receptor, ParseError
     let mut state_meta: HashMap<usize, super::pdbqt::AtomMeta> = HashMap::with_capacity(keep.len());
     for (res_idx, res) in engine.topology.residues.iter().enumerate() {
         let res_name = match res.one_letter.to_ascii_uppercase() {
-            'A' => "ALA", 'C' => "CYS", 'D' => "ASP", 'E' => "GLU", 'F' => "PHE",
-            'G' => "GLY", 'H' => "HIS", 'I' => "ILE", 'K' => "LYS", 'L' => "LEU",
-            'M' => "MET", 'N' => "ASN", 'P' => "PRO", 'Q' => "GLN", 'R' => "ARG",
-            'S' => "SER", 'T' => "THR", 'V' => "VAL", 'W' => "TRP", 'Y' => "TYR",
+            'A' => "ALA",
+            'C' => "CYS",
+            'D' => "ASP",
+            'E' => "GLU",
+            'F' => "PHE",
+            'G' => "GLY",
+            'H' => "HIS",
+            'I' => "ILE",
+            'K' => "LYS",
+            'L' => "LEU",
+            'M' => "MET",
+            'N' => "ASN",
+            'P' => "PRO",
+            'Q' => "GLN",
+            'R' => "ARG",
+            'S' => "SER",
+            'T' => "THR",
+            'V' => "VAL",
+            'W' => "TRP",
+            'Y' => "TYR",
             _ => "UNK",
         };
         for (&ai, name) in res.atom_indices.iter().zip(&res.atom_names) {
-            state_meta.insert(ai, super::pdbqt::AtomMeta {
-                name: name.clone(),
-                res_name: res_name.to_string(),
-                chain: "A".to_string(),
-                res_seq: (res_idx + 1) as i32,
-                is_het: false,
-            });
+            state_meta.insert(
+                ai,
+                super::pdbqt::AtomMeta {
+                    name: name.clone(),
+                    res_name: res_name.to_string(),
+                    chain: "A".to_string(),
+                    res_seq: (res_idx + 1) as i32,
+                    is_het: false,
+                },
+            );
         }
     }
     rec.meta = keep
         .iter()
-        .map(|si| state_meta.get(si).cloned().unwrap_or(super::pdbqt::AtomMeta {
-            name: "X".into(),
-            res_name: "UNK".into(),
-            chain: "A".into(),
-            res_seq: 1,
-            is_het: false,
-        }))
+        .map(|si| {
+            state_meta
+                .get(si)
+                .cloned()
+                .unwrap_or(super::pdbqt::AtomMeta {
+                    name: "X".into(),
+                    res_name: "UNK".into(),
+                    chain: "A".into(),
+                    res_seq: 1,
+                    is_het: false,
+                })
+        })
         .collect();
     Ok(rec)
 }

@@ -50,7 +50,6 @@ fn err<T>(msg: impl Into<String>) -> PyResult<T> {
 }
 
 /// In-memory molecular structure (atom arrays), fed by Python.
-
 use super::{PyEnv, PyMetric, PyMetricsData, PyStructure};
 
 #[pyfunction]
@@ -508,7 +507,6 @@ pub fn scan_radial<'py>(
     }
     Ok(out)
 }
-
 
 #[pyfunction]
 pub fn version() -> &'static str {

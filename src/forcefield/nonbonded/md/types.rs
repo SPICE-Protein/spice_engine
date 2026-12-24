@@ -397,14 +397,7 @@ pub(super) fn calc_force_cpu(
         n_mol <= 256 && std::env::var_os("SPICE_DENSE_MOLECULE_ENERGY").is_some_and(|v| v == "1");
     let atom_to_mol = atom_to_mol_indices(n_std, mol_start_indices);
 
-    type ScalarAccum = (
-        StdForceSoA,
-        Vec<ForcesOnWaterMol>,
-        f64,
-        f64,
-        Vec<f64>,
-        f64,
-    );
+    type ScalarAccum = (StdForceSoA, Vec<ForcesOnWaterMol>, f64, f64, Vec<f64>, f64);
     let init = || -> ScalarAccum {
         let mut f_std = CACHED_STD_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
         let mut f_wat = CACHED_WAT_FORCES.with(|c| std::mem::take(&mut *c.borrow_mut()));
@@ -428,152 +421,146 @@ pub(super) fn calc_force_cpu(
         )
     };
     let fold_pair = |acc: ScalarAccum, p: &CompactNonBondedPair| {
-        let (
-            mut f_std,
-            mut f_wat,
-            mut virial,
-            mut energy,
-            mut energy_between_mols,
-            mut alch_dh_dl,
-        ) = acc;
-                let e_pair;
-                let mut dh_dl_pair = 0.0f32;
+        let (mut f_std, mut f_wat, mut virial, mut energy, mut energy_between_mols, mut alch_dh_dl) =
+            acc;
+        let e_pair;
+        let mut dh_dl_pair = 0.0f32;
 
-                if p.water_full {
-                    // Compact rigid-water pairs: the dedicated kernels compute
-                    // all site-site interactions and accumulate directly into
-                    // the per-thread force sinks (no per-site add_to_sink).
-                    match (p.tgt, p.src) {
-                        (BodyRef::Water { mol: mi, .. }, BodyRef::Water { mol: mj, .. }) => {
-                            // Disjoint mutable borrows of f_wat at two indices.
-                            let (f_wa, f_wb) = if mi < mj {
-                                let (lo, hi) = f_wat.split_at_mut(mj);
-                                (&mut lo[mi], &mut hi[0])
-                            } else {
-                                let (lo, hi) = f_wat.split_at_mut(mi);
-                                (&mut hi[0], &mut lo[mj])
-                            };
-                            // v1.3.8 pressure-audit closure: the scalar tail
-                            // must book water-water direct energy exactly like
-                            // the SIMD lanes do (eval_water_batches always
-                            // folded it). Discarding it here made U depend on
-                            // batch parity — same system, different energy per
-                            // 8-lane tail alignment.
-                            e_pair = f_water_water_cpu(
-                                &mut virial,
-                                f_wa,
-                                f_wb,
-                                &water[mi],
-                                &water[mj],
-                                cell,
-                                lj_tables,
-                                overrides,
-                                spme_alpha,
-                                coulomb_cutoff,
-                                lj_cutoff,
-                            ) as f32;
-                        }
-                        (BodyRef::NonWater(i), BodyRef::Water { mol, .. }) => {
-                            let mut f_i = f_std.get(i);
-                            e_pair = f_water_std_cpu(
-                                &mut virial,
-                                &mut f_i,
-                                &mut f_wat[mol],
-                                &atoms_std[i],
-                                &water[mol],
-                                cell,
-                                lj_tables,
-                                overrides,
-                                spme_alpha,
-                                coulomb_cutoff,
-                                lj_cutoff,
-                                i,
-                            ) as f32;
-                            f_std.set(i, f_i);
-                        }
-                        (BodyRef::Water { mol, .. }, BodyRef::NonWater(i)) => {
-                            // Not emitted (std is always tgt), but symmetric-safe.
-                            let mut f_i = f_std.get(i);
-                            e_pair = f_water_std_cpu(
-                                &mut virial,
-                                &mut f_i,
-                                &mut f_wat[mol],
-                                &atoms_std[i],
-                                &water[mol],
-                                cell,
-                                lj_tables,
-                                overrides,
-                                spme_alpha,
-                                coulomb_cutoff,
-                                lj_cutoff,
-                                i,
-                            ) as f32;
-                            f_std.set(i, f_i);
-                        }
-                        _ => unreachable!("water_full pair without any water"),
-                    }
-                } else {
-                    let a_t = p.tgt.get(atoms_std, water);
-                    let a_s = p.src.get(atoms_std, water);
-
-                    let alchemical_lambda = p
-                        .alch_interaction
-                        .then_some(lambda_alch.clamp(0.0, 1.0) as f32);
-
-                    let (f, ee, dd) = f_nonbonded_cpu(
+        if p.water_full {
+            // Compact rigid-water pairs: the dedicated kernels compute
+            // all site-site interactions and accumulate directly into
+            // the per-thread force sinks (no per-site add_to_sink).
+            match (p.tgt, p.src) {
+                (BodyRef::Water { mol: mi, .. }, BodyRef::Water { mol: mj, .. }) => {
+                    // Disjoint mutable borrows of f_wat at two indices.
+                    let (f_wa, f_wb) = if mi < mj {
+                        let (lo, hi) = f_wat.split_at_mut(mj);
+                        (&mut lo[mi], &mut hi[0])
+                    } else {
+                        let (lo, hi) = f_wat.split_at_mut(mi);
+                        (&mut hi[0], &mut lo[mj])
+                    };
+                    // v1.3.8 pressure-audit closure: the scalar tail
+                    // must book water-water direct energy exactly like
+                    // the SIMD lanes do (eval_water_batches always
+                    // folded it). Discarding it here made U depend on
+                    // batch parity — same system, different energy per
+                    // 8-lane tail alignment.
+                    e_pair = f_water_water_cpu(
                         &mut virial,
-                        a_t,
-                        a_s,
+                        f_wa,
+                        f_wb,
+                        &water[mi],
+                        &water[mj],
                         cell,
-                        p.scale_14,
-                        &p.lj_indices,
                         lj_tables,
-                        p.calc_lj,
-                        p.calc_coulomb,
                         overrides,
                         spme_alpha,
                         coulomb_cutoff,
                         lj_cutoff,
-                        alchemical_lambda,
-                    );
-                    e_pair = ee;
-                    dh_dl_pair = dd;
-
-                    // Convert to f64 prior to summing.
-                    let f: Vec3F64 = f.into();
-                    add_to_sink(&mut f_std, &mut f_wat, p.tgt, f);
-                    if p.symmetric {
-                        add_to_sink(&mut f_std, &mut f_wat, p.src, -f);
-                    }
+                    ) as f32;
                 }
-
-                // v1.3.8 pressure-audit closure: solvent–solvent direct energy
-                // is part of the total now. The old skip was paired with the
-                // scalar-tail discard above; with the SIMD fold always having
-                // counted water-water, excluding it here double-standard'd U
-                // by batch parity. std–std, std–solvent, solvent–solvent all
-                // fold into the same bucket.
-                energy += e_pair as f64;
-
-                if p.alch_interaction {
-                    alch_dh_dl += dh_dl_pair as f64;
+                (BodyRef::NonWater(i), BodyRef::Water { mol, .. }) => {
+                    let mut f_i = f_std.get(i);
+                    e_pair = f_water_std_cpu(
+                        &mut virial,
+                        &mut f_i,
+                        &mut f_wat[mol],
+                        &atoms_std[i],
+                        &water[mol],
+                        cell,
+                        lj_tables,
+                        overrides,
+                        spme_alpha,
+                        coulomb_cutoff,
+                        lj_cutoff,
+                        i,
+                    ) as f32;
+                    f_std.set(i, f_i);
                 }
-
-                // Optional dense molecule-pair energy analysis.
-                if track_molecule_energy
-                    && let (BodyRef::NonWater(i_tgt), BodyRef::NonWater(i_src)) = (p.tgt, p.src)
-                {
-                    let m_t = atom_to_mol[i_tgt];
-                    let m_s = atom_to_mol[i_src];
-                    let idx_ts = m_t * n_mol + m_s;
-                    energy_between_mols[idx_ts] += e_pair as f64;
-
-                    // make it symmetric so callers don't have to
-                    if m_t != m_s {
-                        let idx_st = m_s * n_mol + m_t;
-                        energy_between_mols[idx_st] += e_pair as f64;
-                    }
+                (BodyRef::Water { mol, .. }, BodyRef::NonWater(i)) => {
+                    // Not emitted (std is always tgt), but symmetric-safe.
+                    let mut f_i = f_std.get(i);
+                    e_pair = f_water_std_cpu(
+                        &mut virial,
+                        &mut f_i,
+                        &mut f_wat[mol],
+                        &atoms_std[i],
+                        &water[mol],
+                        cell,
+                        lj_tables,
+                        overrides,
+                        spme_alpha,
+                        coulomb_cutoff,
+                        lj_cutoff,
+                        i,
+                    ) as f32;
+                    f_std.set(i, f_i);
                 }
+                _ => unreachable!("water_full pair without any water"),
+            }
+        } else {
+            let a_t = p.tgt.get(atoms_std, water);
+            let a_s = p.src.get(atoms_std, water);
+
+            let alchemical_lambda = p
+                .alch_interaction
+                .then_some(lambda_alch.clamp(0.0, 1.0) as f32);
+
+            let (f, ee, dd) = f_nonbonded_cpu(
+                &mut virial,
+                a_t,
+                a_s,
+                cell,
+                p.scale_14,
+                &p.lj_indices,
+                lj_tables,
+                p.calc_lj,
+                p.calc_coulomb,
+                overrides,
+                spme_alpha,
+                coulomb_cutoff,
+                lj_cutoff,
+                alchemical_lambda,
+            );
+            e_pair = ee;
+            dh_dl_pair = dd;
+
+            // Convert to f64 prior to summing.
+            let f: Vec3F64 = f.into();
+            add_to_sink(&mut f_std, &mut f_wat, p.tgt, f);
+            if p.symmetric {
+                add_to_sink(&mut f_std, &mut f_wat, p.src, -f);
+            }
+        }
+
+        // v1.3.8 pressure-audit closure: solvent–solvent direct energy
+        // is part of the total now. The old skip was paired with the
+        // scalar-tail discard above; with the SIMD fold always having
+        // counted water-water, excluding it here double-standard'd U
+        // by batch parity. std–std, std–solvent, solvent–solvent all
+        // fold into the same bucket.
+        energy += e_pair as f64;
+
+        if p.alch_interaction {
+            alch_dh_dl += dh_dl_pair as f64;
+        }
+
+        // Optional dense molecule-pair energy analysis.
+        if track_molecule_energy
+            && let (BodyRef::NonWater(i_tgt), BodyRef::NonWater(i_src)) = (p.tgt, p.src)
+        {
+            let m_t = atom_to_mol[i_tgt];
+            let m_s = atom_to_mol[i_src];
+            let idx_ts = m_t * n_mol + m_s;
+            energy_between_mols[idx_ts] += e_pair as f64;
+
+            // make it symmetric so callers don't have to
+            if m_t != m_s {
+                let idx_st = m_s * n_mol + m_t;
+                energy_between_mols[idx_st] += e_pair as f64;
+            }
+        }
 
         (
             f_std,
@@ -600,68 +587,68 @@ pub(super) fn calc_force_cpu(
             .with_min_len(min_len)
             .fold(init, &fold_pair)
             .reduce(
-            || {
-                (
-                    StdForceSoA::default(),
-                    vec![ForcesOnWaterMol::default(); n_wat],
-                    0.0_f64,
-                    0.0_f64,
-                    if track_molecule_energy {
-                        vec![0.0_f64; mol_start_indices.len() * mol_start_indices.len()]
-                    } else {
-                        Vec::new()
-                    },
-                    0.0_f64,
-                )
-            },
-            |(mut f_on_std, mut f_on_water, virial_a, e_a, mut em_a, dhdl_a),
-             (db, wb, virial_b, e_b, em_b, dhdl_b)| {
-                for (i, force) in db.values.iter() {
-                    f_on_std.add(*i, *force);
-                }
-                for i in 0..n_wat {
-                    f_on_water[i].f_o += wb[i].f_o;
-                    f_on_water[i].f_m += wb[i].f_m;
-                    f_on_water[i].f_h0 += wb[i].f_h0;
-                    f_on_water[i].f_h1 += wb[i].f_h1;
-                }
-
-                // Merge per-molecule energy
-                for i in 0..em_a.len() {
-                    em_a[i] += em_b[i];
-                }
-
-                // Recycle the db, wb, em_b vectors into thread-local caches
-                CACHED_STD_FORCES.with(|c| {
-                    let mut b = c.borrow_mut();
-                    if b.values.capacity() < db.values.capacity() {
-                        *b = db;
+                || {
+                    (
+                        StdForceSoA::default(),
+                        vec![ForcesOnWaterMol::default(); n_wat],
+                        0.0_f64,
+                        0.0_f64,
+                        if track_molecule_energy {
+                            vec![0.0_f64; mol_start_indices.len() * mol_start_indices.len()]
+                        } else {
+                            Vec::new()
+                        },
+                        0.0_f64,
+                    )
+                },
+                |(mut f_on_std, mut f_on_water, virial_a, e_a, mut em_a, dhdl_a),
+                 (db, wb, virial_b, e_b, em_b, dhdl_b)| {
+                    for (i, force) in db.values.iter() {
+                        f_on_std.add(*i, *force);
                     }
-                });
-                CACHED_WAT_FORCES.with(|c| {
-                    let mut b = c.borrow_mut();
-                    if b.capacity() < wb.capacity() {
-                        *b = wb;
+                    for i in 0..n_wat {
+                        f_on_water[i].f_o += wb[i].f_o;
+                        f_on_water[i].f_m += wb[i].f_m;
+                        f_on_water[i].f_h0 += wb[i].f_h0;
+                        f_on_water[i].f_h1 += wb[i].f_h1;
                     }
-                });
-                CACHED_MOL_FORCES.with(|c| {
-                    let mut b = c.borrow_mut();
-                    if b.capacity() < em_b.capacity() {
-                        *b = em_b;
-                    }
-                });
 
-                // (f_on_std, f_on_water, virial_a + virial_b, e_a + e_b)
-                (
-                    f_on_std,
-                    f_on_water,
-                    virial_a + virial_b,
-                    e_a + e_b,
-                    em_a,
-                    dhdl_a + dhdl_b,
-                )
-            },
-        )
+                    // Merge per-molecule energy
+                    for i in 0..em_a.len() {
+                        em_a[i] += em_b[i];
+                    }
+
+                    // Recycle the db, wb, em_b vectors into thread-local caches
+                    CACHED_STD_FORCES.with(|c| {
+                        let mut b = c.borrow_mut();
+                        if b.values.capacity() < db.values.capacity() {
+                            *b = db;
+                        }
+                    });
+                    CACHED_WAT_FORCES.with(|c| {
+                        let mut b = c.borrow_mut();
+                        if b.capacity() < wb.capacity() {
+                            *b = wb;
+                        }
+                    });
+                    CACHED_MOL_FORCES.with(|c| {
+                        let mut b = c.borrow_mut();
+                        if b.capacity() < em_b.capacity() {
+                            *b = em_b;
+                        }
+                    });
+
+                    // (f_on_std, f_on_water, virial_a + virial_b, e_a + e_b)
+                    (
+                        f_on_std,
+                        f_on_water,
+                        virial_a + virial_b,
+                        e_a + e_b,
+                        em_a,
+                        dhdl_a + dhdl_b,
+                    )
+                },
+            )
     };
     let (f_std, f_wat, virial, energy, energy_between_mols, dhdl) = result;
     (

@@ -188,7 +188,6 @@ pub use solvent::{
 use crate::engine::md_core::non_bonded::{WaterSoluteBatch8, WaterWaterBatch8};
 #[cfg(target_arch = "x86_64")]
 use crate::engine::md_core::solvent::{WaterMolx8, WaterMolx16};
-use crate::forcefield::parameters::FfParamSet;
 use crate::engine::md_core::{
     alchemical::StateAlchemical,
     barostat::Barostat,
@@ -200,10 +199,11 @@ use crate::engine::md_core::{
 };
 pub use crate::engine::md_core::{
     barostat::{BarostatCfg, PRESSURE_DEFAULT, TAU_PRESSURE_DEFAULT},
-    util::ComputationTime,
     solvent::octanol::make_octanol,
     thermostat::{LANGEVIN_GAMMA_DEFAULT, TAU_TEMP_DEFAULT},
+    util::ComputationTime,
 };
+use crate::forcefield::parameters::FfParamSet;
 
 // Multiply by this to convert from kcal/mol to amu • (Å/ps)²  Multiply all accelerations by this.
 // Converts *into* our internal units.
@@ -812,8 +812,13 @@ impl MdState {
         mols: &[MolDynamics],
         param_set: &FfParamSet,
     ) -> Result<(Self, Vec<MolDynamics>), ParamError> {
-        if !cfg.water_model.is_implemented() && !matches!(cfg.solvent, Solvent::None | Solvent::Custom(_)) {
-            return Err(ParamError::new(&format!("water model '{}' is not implemented yet", cfg.water_model.name())));
+        if !cfg.water_model.is_implemented()
+            && !matches!(cfg.solvent, Solvent::None | Solvent::Custom(_))
+        {
+            return Err(ParamError::new(&format!(
+                "water model '{}' is not implemented yet",
+                cfg.water_model.name()
+            )));
         }
         #[cfg(target_arch = "x86_64")]
         unsafe {

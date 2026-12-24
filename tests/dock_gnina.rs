@@ -10,10 +10,9 @@ fn gnina_1iep_native_vs_decoy() {
         &std::fs::read_to_string("data/test/dock/1iep_receptor.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap())
+            .unwrap();
 
     let scorer = GninaScorer::global().expect("load embedded GNINA 1.3 weights");
     let native_coords: Vec<[f64; 3]> = lig.atoms[..lig.n_ligand].iter().map(|a| a.coords).collect();

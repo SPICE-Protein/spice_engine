@@ -849,7 +849,14 @@ fn dock_surface_chemistry(
 
     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
         for (i, (score, p)) in evaluated.iter().enumerate() {
-            eprintln!("STAGE evaluated rank={} id={} score={:.3} rank_score={:.3} uniform={}", i + 1, p.provenance_id, score, p.rank_score, p.is_uniform_fallback);
+            eprintln!(
+                "STAGE evaluated rank={} id={} score={:.3} rank_score={:.3} uniform={}",
+                i + 1,
+                p.provenance_id,
+                score,
+                p.rank_score,
+                p.is_uniform_fallback
+            );
         }
     }
     if !ab.enable_funnel_cluster {
@@ -887,8 +894,16 @@ fn dock_surface_chemistry(
 
     final_poses.sort_by(|a, b| a.0.total_cmp(&b.0));
     if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
-        let rescued = final_poses.iter().filter(|(_, p)| p.is_uniform_fallback).count();
-        eprintln!("RESCUE evaluated={} final_candidates={} final_rescue={}", evaluated.len(), final_poses.len(), rescued);
+        let rescued = final_poses
+            .iter()
+            .filter(|(_, p)| p.is_uniform_fallback)
+            .count();
+        eprintln!(
+            "RESCUE evaluated={} final_candidates={} final_rescue={}",
+            evaluated.len(),
+            final_poses.len(),
+            rescued
+        );
     }
     let out: Vec<RefinedPpiPose> = final_poses
         .into_iter()
@@ -1032,7 +1047,11 @@ fn dock_protein_protein_single_with_ligand_variants(
                 merged.len()
             );
         } else {
-            eprintln!("STAGE ligand_merge missing id={} n={}", trace_id, merged.len());
+            eprintln!(
+                "STAGE ligand_merge missing id={} n={}",
+                trace_id,
+                merged.len()
+            );
         }
     }
     merged.truncate(cfg.max_clusters.max(1));
@@ -1053,7 +1072,11 @@ fn dock_protein_protein_single_with_ligand_variants(
                 merged.len()
             );
         } else {
-            eprintln!("STAGE ligand_merge returned_missing id={} n={}", trace_id, merged.len());
+            eprintln!(
+                "STAGE ligand_merge returned_missing id={} n={}",
+                trace_id,
+                merged.len()
+            );
         }
     }
     merged
@@ -1164,9 +1187,8 @@ pub fn dock_protein_protein(
             baseline_poses.clone()
         } else {
             let mut branch_cfg = search_cfg.clone();
-            branch_cfg.provenance_offset = cfg
-                .provenance_offset
-                .saturating_add((idx + 1) * 1_000_000);
+            branch_cfg.provenance_offset =
+                cfg.provenance_offset.saturating_add((idx + 1) * 1_000_000);
             dock_protein_protein_single_with_ligand_variants(&receptor, lig, &branch_cfg)
         };
         branch.sort_by(|a, b| a.rank_score.total_cmp(&b.rank_score));
@@ -1244,7 +1266,11 @@ pub fn dock_protein_protein(
                 selected.len()
             );
         } else {
-            eprintln!("STAGE ensemble_selected missing id={} n={}", trace_id, selected.len());
+            eprintln!(
+                "STAGE ensemble_selected missing id={} n={}",
+                trace_id,
+                selected.len()
+            );
         }
     }
     selected.truncate(cfg.max_clusters);
@@ -1394,7 +1420,12 @@ fn dock_protein_protein_single(
     };
     let cluster_budget = ((sampling.max_clusters as f64) * budget_factor).ceil() as usize;
     let cluster_budget = cluster_budget
-        .min(sampling.max_clusters.saturating_mul(4).max(sampling.max_clusters))
+        .min(
+            sampling
+                .max_clusters
+                .saturating_mul(4)
+                .max(sampling.max_clusters),
+        )
         .max(sampling.max_clusters);
     let cluster_radius = if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
         cfg.cluster_rmsd.min(6.0)
@@ -1407,10 +1438,9 @@ fn dock_protein_protein_single(
         sampling.profile.map_or(0, |_| {
             let density = (hits.len() as f64 / cluster_budget.max(1) as f64).max(1.0);
             let density_term = (density.ln() / 100.0_f64.ln()).clamp(0.0, 1.0);
-            let fraction = (0.25
-                + 0.35 * sampling.complexity_score.clamp(0.0, 1.0)
-                + 0.10 * density_term)
-                .clamp(0.25, 0.75);
+            let fraction =
+                (0.25 + 0.35 * sampling.complexity_score.clamp(0.0, 1.0) + 0.10 * density_term)
+                    .clamp(0.25, 0.75);
             ((cluster_budget as f64) * fraction).ceil() as usize
         })
     };
@@ -1431,7 +1461,9 @@ fn dock_protein_protein_single(
                 "STAGE cluster idx={} id={} alt={} fft={:.3} size={} uniform={}",
                 i + 1,
                 c.center.provenance_id,
-                c.alternate_uniform.as_ref().map_or(usize::MAX, |h| h.provenance_id),
+                c.alternate_uniform
+                    .as_ref()
+                    .map_or(usize::MAX, |h| h.provenance_id),
                 c.center.fft_score,
                 c.size,
                 c.center.is_uniform_fallback
@@ -1443,12 +1475,20 @@ fn dock_protein_protein_single(
         raw.extend(hits.iter().map(|h| {
             (
                 h.clone(),
-                if h.is_uniform_fallback { "fft_uniform" } else { "fft" },
+                if h.is_uniform_fallback {
+                    "fft_uniform"
+                } else {
+                    "fft"
+                },
             )
         }));
         raw.extend(secondary_hits.iter().cloned().map(|h| (h, "secondary")));
         if preserve_pb_pose {
-            raw.extend(clusters.iter().map(|c| (c.center.clone(), "cluster_center")));
+            raw.extend(
+                clusters
+                    .iter()
+                    .map(|c| (c.center.clone(), "cluster_center")),
+            );
         }
         let raw_path = std::path::PathBuf::from(format!("{}.fft.jsonl", dump_path.display()));
         write_ppi_fft_hit_dump(&raw_path, &raw).unwrap_or_else(|e| {
@@ -1518,7 +1558,10 @@ fn dock_protein_protein_single(
         .collect();
     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
         for p in &poses {
-            eprintln!("STAGE refined id={} fft={:.3} rank={:.3} uniform={}", p.provenance_id, p.fft_score, p.rank_score, p.is_uniform_fallback);
+            eprintln!(
+                "STAGE refined id={} fft={:.3} rank={:.3} uniform={}",
+                p.provenance_id, p.fft_score, p.rank_score, p.is_uniform_fallback
+            );
         }
     }
     if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
@@ -1544,7 +1587,10 @@ fn dock_protein_protein_single(
                 pose.is_isolated_basin = h.is_isolated_basin;
                 pose.provenance_id = h.provenance_id;
                 if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
-                    eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=alternate", pose.provenance_id, pose.fft_score, pose.rank_score);
+                    eprintln!(
+                        "STAGE rescue_refined id={} fft={:.3} rank={:.3} source=alternate",
+                        pose.provenance_id, pose.fft_score, pose.rank_score
+                    );
                 }
                 Some(pose)
             })
@@ -1555,14 +1601,12 @@ fn dock_protein_protein_single(
         if uniform_hits.len() > 1 {
             let rescue_indices = if sampling.profile == Some(PocketSamplingProfile::SoftUnbound) {
                 let mut indices: Vec<usize> = (0..50.min(uniform_hits.len()))
-                    .map(|k| {
-                        k * (uniform_hits.len() - 1)
-                            / 49.min(uniform_hits.len() - 1).max(1)
-                    })
+                    .map(|k| k * (uniform_hits.len() - 1) / 49.min(uniform_hits.len() - 1).max(1))
                     .collect();
                 let tail_start = uniform_hits.len().saturating_sub(814);
                 indices.extend(tail_start..uniform_hits.len());
-                let density = (uniform_hits.len() as f64 / sampling.max_clusters.max(1) as f64).max(1.0);
+                let density =
+                    (uniform_hits.len() as f64 / sampling.max_clusters.max(1) as f64).max(1.0);
                 let mid_count = ((density.sqrt() * sampling.max_clusters as f64).ceil() as usize)
                     .min(uniform_hits.len());
                 let mid_center = uniform_hits.len() / 2;
@@ -1601,7 +1645,10 @@ fn dock_protein_protein_single(
                     pose.is_isolated_basin = h.is_isolated_basin;
                     pose.provenance_id = h.provenance_id;
                     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
-                        eprintln!("STAGE rescue_refined id={} fft={:.3} rank={:.3} source=quantile", pose.provenance_id, pose.fft_score, pose.rank_score);
+                        eprintln!(
+                            "STAGE rescue_refined id={} fft={:.3} rank={:.3} source=quantile",
+                            pose.provenance_id, pose.fft_score, pose.rank_score
+                        );
                     }
                     pose
                 })
@@ -1619,9 +1666,7 @@ fn dock_protein_protein_single(
             | Some(PocketSamplingProfile::MultiModal)
             | Some(PocketSamplingProfile::SymmetricRepeated)
             | Some(PocketSamplingProfile::ElongatedCleft)
-            | Some(PocketSamplingProfile::LargeLigandTightPocket) => {
-                sampling.refine_top_n.min(30)
-            }
+            | Some(PocketSamplingProfile::LargeLigandTightPocket) => sampling.refine_top_n.min(30),
             _ => sampling.refine_top_n.min(12),
         };
         let rec_fit: Vec<RefinedPpiPose> = clusters
@@ -1938,7 +1983,13 @@ fn dock_protein_protein_single(
     final_poses.sort_by(|a, b| a.0.total_cmp(&b.0));
     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
         for (i, (score, p)) in final_poses.iter().enumerate() {
-            eprintln!("STAGE final rank={} id={} score={:.3} uniform={}", i + 1, p.provenance_id, score, p.is_uniform_fallback);
+            eprintln!(
+                "STAGE final rank={} id={} score={:.3} uniform={}",
+                i + 1,
+                p.provenance_id,
+                score,
+                p.is_uniform_fallback
+            );
         }
     }
     let mut out: Vec<RefinedPpiPose> = final_poses
@@ -1958,13 +2009,11 @@ fn dock_protein_protein_single(
     // the remaining seats by spatial diversity. Selecting diversity first can discard a
     // native-like basin before the score-ranked safeguard gets a chance to see it.
     let isolated_count = rescue_pool.iter().filter(|p| p.is_isolated_basin).count();
-    let score_quota = rescue_quota.min(
-        if isolated_count > 0 {
-            isolated_count.max((cfg.max_clusters / 3).max(1))
-        } else {
-            (cfg.max_clusters / 3).max(1)
-        },
-    );
+    let score_quota = rescue_quota.min(if isolated_count > 0 {
+        isolated_count.max((cfg.max_clusters / 3).max(1))
+    } else {
+        (cfg.max_clusters / 3).max(1)
+    });
     let mut retained_rescue = {
         let mut isolated = rescue_ordered
             .iter()
@@ -2024,11 +2073,21 @@ fn dock_protein_protein_single(
         );
     }
     if std::env::var_os("SPICE_PPI_TRACE_RESCUE").is_some() {
-        eprintln!("RESCUE output={} output_rescue={}", out.len(), out.iter().filter(|p| p.is_uniform_fallback).count());
+        eprintln!(
+            "RESCUE output={} output_rescue={}",
+            out.len(),
+            out.iter().filter(|p| p.is_uniform_fallback).count()
+        );
     }
     if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
         for (i, p) in out.iter().enumerate() {
-            eprintln!("STAGE returned rank={} id={} rank_score={:.3} uniform={}", i + 1, p.provenance_id, p.rank_score, p.is_uniform_fallback);
+            eprintln!(
+                "STAGE returned rank={} id={} rank_score={:.3} uniform={}",
+                i + 1,
+                p.provenance_id,
+                p.rank_score,
+                p.is_uniform_fallback
+            );
         }
     }
     out

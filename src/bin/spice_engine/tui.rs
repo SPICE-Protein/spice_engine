@@ -78,7 +78,8 @@ impl App {
 
     fn clear_logs(&mut self) {
         self.logs.clear();
-        self.logs.push_back("Log cleared. Type `help` for commands.".into());
+        self.logs
+            .push_back("Log cleared. Type `help` for commands.".into());
     }
 
     fn cursor_left(&mut self) {
@@ -396,11 +397,9 @@ pub(super) fn draw_ui(f: &mut ratatui::Frame, app: &App) {
         Span::raw(" "),
         traj_badge,
     ]);
-    let header = Paragraph::new(header_line).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(" Status [Space Run/Pause · Ctrl+N Step · Ctrl+L Clear log · F1 Help · Ctrl+C Quit] "),
-    );
+    let header = Paragraph::new(header_line).block(Block::default().borders(Borders::ALL).title(
+        " Status [Space Run/Pause · Ctrl+N Step · Ctrl+L Clear log · F1 Help · Ctrl+C Quit] ",
+    ));
     f.render_widget(header, outer[0]);
 
     // 2. Main area: Plot (left) + Watch & Logs (right)

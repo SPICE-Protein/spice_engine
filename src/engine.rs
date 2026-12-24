@@ -1034,8 +1034,7 @@ fn write_pdb_trajectory(
     use std::io::Write;
 
     let n_atoms = engine.state.atoms.len();
-    let mut atom_meta: Vec<(&'static str, &str, char, i32, String)> =
-        Vec::with_capacity(n_atoms);
+    let mut atom_meta: Vec<(&'static str, &str, char, i32, String)> = Vec::with_capacity(n_atoms);
     for a in &engine.state.atoms {
         atom_meta.push((
             "HETATM",

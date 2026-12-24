@@ -38,8 +38,8 @@ use serde_json::{Value, json};
 use crate::builder::BuildOptions;
 use crate::engine::SpiceEngine;
 use crate::engine::md_core::{BarostatCfg, ComputationDevice, MdOverrides};
-use crate::forcefield::parameters::FfParamSet;
 use crate::env::EnvParams;
+use crate::forcefield::parameters::FfParamSet;
 use crate::metrics::radius_of_gyration;
 use crate::structure::{AtomInput, StructureInput, build_from_input};
 

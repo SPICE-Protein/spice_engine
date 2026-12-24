@@ -355,6 +355,38 @@ print(f"MBAR: {result['mbar']:.2f} ± {result['mbar_err']:.2f} kcal/mol")
 print(f"Min overlap: {result['min_adjacent_overlap']:.3f}")
 ```
 
+### Complete ABFE Cycle
+
+Build the ligand-in-solvent and receptor-ligand complex systems separately, then call
+`run_abfe` on the complex engine. The method runs solvent decoupling, complex
+decoupling, Boresch restraint turn-on, the analytical standard-state correction,
+and returns the combined TI/BAR/MBAR binding free energies.
+
+```python
+solvent = se.Engine.build(ligand_structure, env=env)
+complex = se.Engine.build(complex_structure, env=env)
+
+abfe = complex.run_abfe(
+    solvent,
+    complex_mol_idx=0,
+    solvent_mol_idx=0,
+    # Optional: six zero-based anchors [r1, r2, r3, l1, l2, l3].
+    # Omit this argument to use automatic selection.
+    anchors=[120, 121, 122, 0, 1, 2],
+    lambdas=[0.0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0],
+    equil_steps=200,
+    prod_steps=500,
+    sample_interval=10,
+)
+
+print(f"ΔG_bind (MBAR): {abfe['dg_bind_mbar']:.2f} ± {abfe['dg_bind_mbar_err']:.2f} kcal/mol")
+print(f"anchors: {abfe['anchors']}")
+```
+
+The returned dictionary also contains `dg_bind_ti`, `dg_bind_bar`, all three leg
+free energies, the analytical Boresch correction, and minimum adjacent overlap for
+each leg.
+
 ### Standalone Free Energy Estimators
 
 ```python

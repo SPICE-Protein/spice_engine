@@ -401,10 +401,7 @@ fn empty_report(args: &MdProfilerArgs, engine: &SpiceEngine, build_ms: f64) -> M
 /// Profile an already-built engine in place. Advances the engine by
 /// `warmup + steps` steps (and re-seeds velocities at `temp_k` after the
 /// warm-up, exactly like `benchmark_md.rs`).
-pub fn run_md_profiler_engine(
-    engine: &mut SpiceEngine,
-    args: &MdProfilerArgs,
-) -> MdProfilerReport {
+pub fn run_md_profiler_engine(engine: &mut SpiceEngine, args: &MdProfilerArgs) -> MdProfilerReport {
     let mut report = empty_report(args, engine, 0.0);
     // Capture the run context BEFORE anything moves: host load moves during a
     // profile, and the system parameters (step, box, energies) advance with it.
@@ -464,9 +461,7 @@ pub fn run_md_profiler_engine(
         let _ = i;
     }
     engine.state.computation_time = Default::default();
-    engine
-        .state
-        .initialize_velocities(args.temp_k, true);
+    engine.state.initialize_velocities(args.temp_k, true);
 
     let steps = args.steps.max(1);
     let mut wall_ms = Vec::with_capacity(steps);
@@ -512,7 +507,6 @@ pub fn run_md_profiler_engine(
                 *sum += value;
             }
         }
-
     }
 
     let n = wall_ms.len();
@@ -598,8 +592,8 @@ pub fn run_md_profiler_engine(
 
     let s = &engine.state;
     report.neighbor_rebuild_count = s.computation_time.neighbor_rebuild_count as usize;
-    report.pme_ratio = s.computation_time.ewald_long_range_sum as f64
-        / s.computation_time.total.max(1) as f64;
+    report.pme_ratio =
+        s.computation_time.ewald_long_range_sum as f64 / s.computation_time.total.max(1) as f64;
     report.atoms = s.atoms.len();
     report.waters = s.water.len();
     report.total_pairs = s.nb_pair_count();
@@ -652,10 +646,7 @@ pub fn run_pme_cache_probe(engine: &mut SpiceEngine, steps: usize) -> Result<Str
             return Err("PME cache probe crashed".into());
         }
         if !result.u_t_kcal.is_finite() {
-            return Err(format!(
-                "non-finite energy at step {}",
-                result.step_count
-            ));
+            return Err(format!("non-finite energy at step {}", result.step_count));
         }
         if !engine.state.virial_components().2.is_finite() {
             return Err(format!(
@@ -727,15 +718,15 @@ pub fn run_md_profiler(engine: &mut SpiceEngine, args: &MdProfilerArgs) -> MdPro
         for &skin in &args.skin {
             let mut opts = BuildOptions::default();
             opts.neighbor_skin = skin;
-            let mut eng = match build_system(&ComputationDevice::Cpu, &params, structure.clone(), &opts)
-            {
-                Ok(e) => e,
-                Err(e) => {
-                    report.skin_sweep.push((skin, f64::NAN, 0, 0, 0));
-                    let _ = e;
-                    continue;
-                }
-            };
+            let mut eng =
+                match build_system(&ComputationDevice::Cpu, &params, structure.clone(), &opts) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        report.skin_sweep.push((skin, f64::NAN, 0, 0, 0));
+                        let _ = e;
+                        continue;
+                    }
+                };
             eng.state.cfg.overrides.dense_phase_timing = true;
             // A few warm-up steps are excluded from the sweep measurement, just
             // like the production profile's warm-up.
@@ -793,11 +784,11 @@ pub fn run_md_profiler(engine: &mut SpiceEngine, args: &MdProfilerArgs) -> MdPro
             let mut opts = BuildOptions::default();
             opts.spme_mesh_spacing = spacing;
             opts.spme_alpha = alpha;
-            let mut eng = match build_system(&ComputationDevice::Cpu, &params, structure.clone(), &opts)
-            {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
+            let mut eng =
+                match build_system(&ComputationDevice::Cpu, &params, structure.clone(), &opts) {
+                    Ok(e) => e,
+                    Err(_) => continue,
+                };
             eng.state.cfg.overrides.dense_phase_timing = true;
             // A few warm-up steps are excluded from the sweep measurement, just
             // like the production profile's warm-up.

@@ -61,11 +61,28 @@ fn main() {
 
     println!(
         "=== BM5.5 Protein-Protein Blind Docking Benchmark (mode={}, SO3={}, max_grid_n={}, top_per_rot={}, clusters={}, refine={}) ===",
-        mode_str, cfg.num_rotations, cfg.grid.max_grid_n, cfg.grid.top_per_rotation, cfg.max_clusters, cfg.refine_steps
+        mode_str,
+        cfg.num_rotations,
+        cfg.grid.max_grid_n,
+        cfg.grid.top_per_rotation,
+        cfg.max_clusters,
+        cfg.refine_steps
     );
     println!(
         "{:<6} {:>6} {:>7} {:>7} {:>8} {:>8} {:>8} {:>8} {:>6} {:>6} {:>8} {:>8} {:>7}",
-        "PDB", "Regime", "RecN", "LigN", "Top1DQ", "Top5DQ", "Top10DQ", "Best50", "BestRk", "AccRk", "BestLRM", "SASA", "Time(s)"
+        "PDB",
+        "Regime",
+        "RecN",
+        "LigN",
+        "Top1DQ",
+        "Top5DQ",
+        "Top10DQ",
+        "Best50",
+        "BestRk",
+        "AccRk",
+        "BestLRM",
+        "SASA",
+        "Time(s)"
     );
 
     let mut total = 0usize;
@@ -122,7 +139,8 @@ fn main() {
         };
 
         let native_coords: Vec<Vec3> = lig_native.atoms.iter().map(|a| a.pos).collect();
-        let scrambled = transform_coords(&native_coords, lig_native.centroid, scramble_q, scramble_t);
+        let scrambled =
+            transform_coords(&native_coords, lig_native.centroid, scramble_q, scramble_t);
         let mut lig_atoms = lig_native.atoms.clone();
         for (a, p) in lig_atoms.iter_mut().zip(scrambled) {
             a.pos = p;
@@ -182,16 +200,34 @@ fn main() {
             .collect();
 
         let dq1 = metrics.first().map_or(0.0, |m| m.dockq);
-        let dq5 = metrics.iter().take(5).map(|m| m.dockq).fold(0.0f64, f64::max);
-        let dq10 = metrics.iter().take(10).map(|m| m.dockq).fold(0.0f64, f64::max);
-        let best_lrmsd = metrics.iter().take(10).map(|m| m.lrmsd).fold(f64::MAX, f64::min);
+        let dq5 = metrics
+            .iter()
+            .take(5)
+            .map(|m| m.dockq)
+            .fold(0.0f64, f64::max);
+        let dq10 = metrics
+            .iter()
+            .take(10)
+            .map(|m| m.dockq)
+            .fold(0.0f64, f64::max);
+        let best_lrmsd = metrics
+            .iter()
+            .take(10)
+            .map(|m| m.lrmsd)
+            .fold(f64::MAX, f64::min);
         let sasa1 = poses.first().map_or(0.0, |p| p.buried_sasa);
 
         total += 1;
         sum_time += dt;
-        if dq1 >= 0.23 { top1_acc += 1; }
-        if dq5 >= 0.23 { top5_acc += 1; }
-        if dq10 >= 0.23 { top10_acc += 1; }
+        if dq1 >= 0.23 {
+            top1_acc += 1;
+        }
+        if dq5 >= 0.23 {
+            top5_acc += 1;
+        }
+        if dq10 >= 0.23 {
+            top10_acc += 1;
+        }
         let best50 = metrics.iter().map(|m| m.dockq).fold(0.0f64, f64::max);
         let best_rk = metrics
             .iter()
@@ -202,14 +238,34 @@ fn main() {
             .iter()
             .position(|m| m.dockq >= 0.23)
             .map_or_else(|| "-".to_string(), |idx| (idx + 1).to_string());
-        if dq1 >= 0.49 { top1_med += 1; }
-        if dq5 >= 0.49 { top5_med += 1; }
-        if dq10 >= 0.49 { top10_med += 1; }
-        if best50 >= 0.23 { best50_acc += 1; }
+        if dq1 >= 0.49 {
+            top1_med += 1;
+        }
+        if dq5 >= 0.49 {
+            top5_med += 1;
+        }
+        if dq10 >= 0.49 {
+            top10_med += 1;
+        }
+        if best50 >= 0.23 {
+            best50_acc += 1;
+        }
 
         println!(
             "{:<6} {:>6} {:>7} {:>7} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>6} {:>6} {:>8.2} {:>8.0} {:>7.2}",
-            pdb, route.regime.short_label(), rec.atoms.len(), lig.atoms.len(), dq1, dq5, dq10, best50, best_rk, acc_rk, best_lrmsd, sasa1, dt
+            pdb,
+            route.regime.short_label(),
+            rec.atoms.len(),
+            lig.atoms.len(),
+            dq1,
+            dq5,
+            dq10,
+            best50,
+            best_rk,
+            acc_rk,
+            best_lrmsd,
+            sasa1,
+            dt
         );
         if let Some(ref mut f) = csv_file {
             let (t1_fnat, t1_irmsd, t1_lrmsd) = metrics
@@ -219,7 +275,9 @@ fn main() {
                 .iter()
                 .enumerate()
                 .max_by(|a, b| a.1.dockq.total_cmp(&b.1.dockq))
-                .map_or((0, 0.0, 999.0, 999.0), |(i, m)| (i, m.fnat, m.irmsd, m.lrmsd));
+                .map_or((0, 0.0, 999.0, 999.0), |(i, m)| {
+                    (i, m.fnat, m.irmsd, m.lrmsd)
+                });
             writeln!(
                 f,
                 "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{},{:.4},{:.3},{:.3},{:.1},{:.2}",
@@ -271,11 +329,16 @@ fn main() {
         println!("--- Summary ({total} complexes) ---");
         println!(
             "Acceptable (DockQ >= 0.23): Top-1 {top1_acc}/{total} ({:.1}%), Top-5 {top5_acc}/{total} ({:.1}%), Top-10 {top10_acc}/{total} ({:.1}%), Top-50 {best50_acc}/{total} ({:.1}%)",
-            pct(top1_acc), pct(top5_acc), pct(top10_acc), pct(best50_acc)
+            pct(top1_acc),
+            pct(top5_acc),
+            pct(top10_acc),
+            pct(best50_acc)
         );
         println!(
             "Medium     (DockQ >= 0.49): Top-1 {top1_med}/{total} ({:.1}%), Top-5 {top5_med}/{total} ({:.1}%), Top-10 {top10_med}/{total} ({:.1}%)",
-            pct(top1_med), pct(top5_med), pct(top10_med)
+            pct(top1_med),
+            pct(top5_med),
+            pct(top10_med)
         );
         println!("Mean wall time: {:.2} s/complex", sum_time / (total as f64));
     }

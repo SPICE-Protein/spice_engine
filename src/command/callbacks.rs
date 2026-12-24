@@ -34,7 +34,10 @@ pub struct CallbackRegistry {
 impl std::fmt::Debug for CallbackRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CallbackRegistry")
-            .field("callbacks", &self.callbacks.iter().map(|c| c.name()).collect::<Vec<_>>())
+            .field(
+                "callbacks",
+                &self.callbacks.iter().map(|c| c.name()).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -42,7 +45,10 @@ impl std::fmt::Debug for CallbackRegistry {
 impl CallbackRegistry {
     pub fn register(&mut self, callback: Arc<dyn RuntimeCallback>) -> Result<(), String> {
         if self.callbacks.iter().any(|c| c.name() == callback.name()) {
-            return Err(format!("runtime callback '{}' is already registered", callback.name()));
+            return Err(format!(
+                "runtime callback '{}' is already registered",
+                callback.name()
+            ));
         }
         self.callbacks.push(callback);
         Ok(())
@@ -55,7 +61,10 @@ impl CallbackRegistry {
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.callbacks.iter().map(|c| c.name().to_string()).collect()
+        self.callbacks
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect()
     }
 
     pub fn dispatch(&self, event: &RuntimeEvent, engine: &SpiceEngine) -> CallbackAction {

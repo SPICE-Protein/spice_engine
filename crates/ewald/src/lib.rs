@@ -83,11 +83,7 @@ impl Clone for PmeRecip {
 }
 
 impl PmeRecip {
-    pub fn new(
-        plan_dims: (usize, usize, usize),
-        l: (f32, f32, f32),
-        alpha: f32,
-    ) -> Self {
+    pub fn new(plan_dims: (usize, usize, usize), l: (f32, f32, f32), alpha: f32) -> Self {
         assert!(plan_dims.0 >= 4 && plan_dims.1 >= 4 && plan_dims.2 >= 4);
 
         let vol = l.0 * l.1 * l.2;

@@ -267,8 +267,12 @@ fn detect_hw_facts() -> (Option<u32>, Option<u64>, Option<u64>) {
             .ok()
             .and_then(|text| {
                 text.lines().find_map(|l| {
-                    l.strip_prefix("cpu MHz")
-                        .and_then(|v| v.trim_start_matches([':', ' ', '\t']).trim().parse::<f64>().ok())
+                    l.strip_prefix("cpu MHz").and_then(|v| {
+                        v.trim_start_matches([':', ' ', '\t'])
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                    })
                 })
             })
             .map(|mhz| mhz.round() as u64);
@@ -281,7 +285,12 @@ fn detect_hw_facts() -> (Option<u32>, Option<u64>, Option<u64>) {
                 .args(["-n", key])
                 .output()
                 .ok()
-                .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+                .and_then(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
         };
         let physical = sysctl_u64("hw.physicalcpu").map(|v| v as u32);
         let mem = sysctl_u64("hw.memsize").map(|b| b / (1024 * 1024));
@@ -353,7 +362,12 @@ pub fn capture_host_state() -> HostState {
                 .args(["-n", key])
                 .output()
                 .ok()
-                .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+                .and_then(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
         };
         let total_b = sysctl_u64("hw.memsize").unwrap_or(0);
         let total_mb = total_b / (1024 * 1024);
@@ -410,7 +424,8 @@ pub fn capture_host_state() -> HostState {
                     }
                 }
             } else {
-                st.thermal_state = Some("no thermal warning / no CPU speed limit reported".to_string());
+                st.thermal_state =
+                    Some("no thermal warning / no CPU speed limit reported".to_string());
             }
         }
     }
@@ -498,7 +513,9 @@ fn macos_memory_snapshot() -> (Option<u64>, Option<u64>) {
     let purgeable = pages("Pages purgeable");
     let wired = pages("Pages wired down");
     let avail = match (free, inactive, speculative) {
-        (Some(f), Some(i), Some(sp)) => Some(((f + i + sp + purgeable.unwrap_or(0)) * page_size) / (1024 * 1024)),
+        (Some(f), Some(i), Some(sp)) => {
+            Some(((f + i + sp + purgeable.unwrap_or(0)) * page_size) / (1024 * 1024))
+        }
         _ => None,
     };
     let _ = active;
@@ -568,7 +585,10 @@ fn sample_cpu_util_pct() -> Option<f32> {
             }
         }
         let idle = last_idle?;
-        Some((last_user + last_sys + (100.0 - last_user - last_sys - idle).max(0.0)).clamp(0.0, 100.0))
+        Some(
+            (last_user + last_sys + (100.0 - last_user - last_sys - idle).max(0.0))
+                .clamp(0.0, 100.0),
+        )
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -628,7 +648,11 @@ pub fn capture_system_params(
         net_charge_e: data.net_charge_e,
         ionic_strength_m: data.effective_ionic_strength_m,
         temperature_target_k: s.cfg.temp_target,
-        pressure_target_bar: s.cfg.barostat_cfg.as_ref().map(|b| b.pressure_target as f32),
+        pressure_target_bar: s
+            .cfg
+            .barostat_cfg
+            .as_ref()
+            .map(|b| b.pressure_target as f32),
         dt_ps: engine.dt_ps,
         integrator: integrator_name(&s.cfg.integrator),
         thermostat: match &s.cfg.integrator {

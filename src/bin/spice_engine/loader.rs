@@ -9,10 +9,12 @@ use spice_engine::builder::BuildOptions;
 use spice_engine::command::{CommandSession, OpenArgs, format_metric_line, metric_canonical_name};
 use spice_engine::engine::SpiceEngine;
 use spice_engine::engine::md_core::ComputationDevice;
-use spice_engine::forcefield::parameters::FfParamSet;
 use spice_engine::env::EnvParams;
+use spice_engine::forcefield::parameters::FfParamSet;
 use spice_engine::metrics::{Metric, MetricsData};
-use spice_engine::structure::{AtomInput, StructureInput, build_from_input, one_letter_from_resname};
+use spice_engine::structure::{
+    AtomInput, StructureInput, build_from_input, one_letter_from_resname,
+};
 
 pub(super) fn mmcif_to_input(mm: &bio_files::MmCif) -> Result<StructureInput, String> {
     let mut input = StructureInput::default();
@@ -122,7 +124,10 @@ pub(super) fn load_pdb_to_input(path: &Path) -> Result<StructureInput, String> {
             _ => 99,
         };
         let key_seq = res_seq.saturating_mul(100) + insertion_code;
-        let occupancy: f32 = line.get(54..60).and_then(|s| s.trim().parse().ok()).unwrap_or(1.0);
+        let occupancy: f32 = line
+            .get(54..60)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(1.0);
         let element = pdb_element(&atom_name, line.get(76..78).unwrap_or(""));
         let x: f32 = line[30..38].trim().parse().unwrap_or(0.0);
         let y: f32 = line[38..46].trim().parse().unwrap_or(0.0);
@@ -226,7 +231,11 @@ pub(super) fn build_engine_from_open(
     let input = match ext.as_str() {
         "pdb" | "ent" => load_pdb_to_input(path)?,
         "cif" | "mmcif" => load_mmcif_to_input(path)?,
-        _ => return Err(format!("unsupported structure format '.{ext}' (expected .pdb, .ent, .cif, or .mmcif)")),
+        _ => {
+            return Err(format!(
+                "unsupported structure format '.{ext}' (expected .pdb, .ent, .cif, or .mmcif)"
+            ));
+        }
     };
     build_engine_from_input(param_set, &input, args)
 }

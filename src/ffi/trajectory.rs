@@ -51,7 +51,13 @@ fn err<T>(msg: impl Into<String>) -> PyResult<T> {
 
 /// In-memory molecular structure (atom arrays), fed by Python.
 
-#[pyclass(name = "TrajectoryFormat", module = "spice_engine", eq, eq_int, from_py_object)]
+#[pyclass(
+    name = "TrajectoryFormat",
+    module = "spice_engine",
+    eq,
+    eq_int,
+    from_py_object
+)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PyTrajectoryFormat {
     Dcd,
@@ -159,6 +165,6 @@ impl PyTrajectoryConfig {
             file_prefix: self.file_prefix.clone(),
             flush_interval: self.flush_interval,
             include_water: self.include_water,
-}
-}
+        }
+    }
 }

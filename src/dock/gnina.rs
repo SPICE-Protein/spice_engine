@@ -62,21 +62,39 @@ impl Conv3dK3 {
         let b = get_tensor(tensors, &format!("{prefix}.bias"))?;
         let dims = w.dims();
         if dims.len() != 5 || dims[2] != 3 || dims[3] != 3 || dims[4] != 3 {
-            return Err(format!("unexpected Conv3dK3 weight shape {dims:?} for {prefix}"));
+            return Err(format!(
+                "unexpected Conv3dK3 weight shape {dims:?} for {prefix}"
+            ));
         }
         let c_out = dims[0];
-        let w0 = w.narrow(2, 0, 1).and_then(|t| t.squeeze(2)).map_err(err_msg)?;
-        let w1 = w.narrow(2, 1, 1).and_then(|t| t.squeeze(2)).map_err(err_msg)?;
-        let w2 = w.narrow(2, 2, 1).and_then(|t| t.squeeze(2)).map_err(err_msg)?;
+        let w0 = w
+            .narrow(2, 0, 1)
+            .and_then(|t| t.squeeze(2))
+            .map_err(err_msg)?;
+        let w1 = w
+            .narrow(2, 1, 1)
+            .and_then(|t| t.squeeze(2))
+            .map_err(err_msg)?;
+        let w2 = w
+            .narrow(2, 2, 1)
+            .and_then(|t| t.squeeze(2))
+            .map_err(err_msg)?;
         let bias = b.reshape((1, c_out, 1, 1)).map_err(err_msg)?;
-        Ok(Self { w0, w1, w2, bias, c_out })
+        Ok(Self {
+            w0,
+            w1,
+            w2,
+            bias,
+            c_out,
+        })
     }
 
     /// Forward on `x` of shape `[D, C_in, H, W]` -> `[D, C_out, H, W]`.
     fn forward(&self, x: &Tensor) -> Result<Tensor, String> {
         let (d, _, h, w) = x.dims4().map_err(err_msg)?;
         let y1 = x.conv2d(&self.w1, 1, 1, 1, 1).map_err(err_msg)?;
-        let zeros = Tensor::zeros((1, self.c_out, h, w), DType::F32, x.device()).map_err(err_msg)?;
+        let zeros =
+            Tensor::zeros((1, self.c_out, h, w), DType::F32, x.device()).map_err(err_msg)?;
 
         let y0_inner = x
             .narrow(0, 0, d - 1)
@@ -107,7 +125,9 @@ impl Conv3dK1 {
         let b = get_tensor(tensors, &format!("{prefix}.bias"))?;
         let dims = w.dims();
         if dims.len() != 5 || dims[2] != 1 || dims[3] != 1 || dims[4] != 1 {
-            return Err(format!("unexpected Conv3dK1 weight shape {dims:?} for {prefix}"));
+            return Err(format!(
+                "unexpected Conv3dK1 weight shape {dims:?} for {prefix}"
+            ));
         }
         let c_out = dims[0];
         let c_in = dims[1];
@@ -207,12 +227,18 @@ struct DenseBlock {
 }
 
 impl DenseBlock {
-    fn load(tensors: &HashMap<String, Tensor>, model: &str, block_idx: usize) -> Result<Self, String> {
+    fn load(
+        tensors: &HashMap<String, Tensor>,
+        model: &str,
+        block_idx: usize,
+    ) -> Result<Self, String> {
         let mut layers = Vec::with_capacity(4);
         for i in 0..4 {
             let bn = BatchNorm3dEval::load(
                 tensors,
-                &format!("{model}/dense_block_{block_idx}.data_enc_level{block_idx}_batchnorm_conv{i}"),
+                &format!(
+                    "{model}/dense_block_{block_idx}.data_enc_level{block_idx}_batchnorm_conv{i}"
+                ),
             )?;
             let conv = Conv3dK3::load(
                 tensors,
@@ -274,7 +300,10 @@ impl DenseModel {
         let feat = global_max_pool3d(&x)?;
         let pose_logits = self.pose_out.forward(&feat)?;
         let pose_probs = softmax(&pose_logits, 1).map_err(err_msg)?;
-        let p = pose_probs.squeeze(0).and_then(|t| t.to_vec1::<f32>()).map_err(err_msg)?;
+        let p = pose_probs
+            .squeeze(0)
+            .and_then(|t| t.to_vec1::<f32>())
+            .map_err(err_msg)?;
         let aff = self
             .affinity_out
             .forward(&feat)?
@@ -325,7 +354,10 @@ impl Default2018Model {
             .map_err(err_msg)?;
         let pose_logits = self.pose_out.forward(&feat)?;
         let pose_probs = softmax(&pose_logits, 1).map_err(err_msg)?;
-        let p = pose_probs.squeeze(0).and_then(|t| t.to_vec1::<f32>()).map_err(err_msg)?;
+        let p = pose_probs
+            .squeeze(0)
+            .and_then(|t| t.to_vec1::<f32>())
+            .map_err(err_msg)?;
         let aff = self
             .affinity_out
             .forward(&feat)?
@@ -362,7 +394,12 @@ impl GninaScorer {
     }
 
     /// Score a single docked pose (`coords` in `lig.atoms[..lig.n_ligand]` order).
-    pub fn score_pose(&self, rec: &Receptor, lig: &Ligand, coords: &[Vec3]) -> Result<GninaScore, String> {
+    pub fn score_pose(
+        &self,
+        rec: &Receptor,
+        lig: &Ligand,
+        coords: &[Vec3],
+    ) -> Result<GninaScore, String> {
         let grid = voxelize_complex(rec, lig, coords)?;
         let (p1, a1) = self.dense_1_3.forward(&grid)?;
         let (p2, a2) = self.dense_1_3_kd.forward(&grid)?;
@@ -449,7 +486,11 @@ pub fn rescore_poses_consensus(
         / n)
         .sqrt();
 
-    let mean_cnn_aff = cnn_scored.iter().map(|(_, gs)| gs.cnn_affinity as f64).sum::<f64>() / n;
+    let mean_cnn_aff = cnn_scored
+        .iter()
+        .map(|(_, gs)| gs.cnn_affinity as f64)
+        .sum::<f64>()
+        / n;
     let std_cnn_aff = (cnn_scored
         .iter()
         .map(|(_, gs)| {
@@ -685,10 +726,18 @@ fn voxelize_complex(rec: &Receptor, lig: &Ligand, coords: &[Vec3]) -> Result<Ten
         let Some(ch) = ligand_channel(a.ad, xs) else {
             continue;
         };
-        let pos = [coords[i][0] as f32, coords[i][1] as f32, coords[i][2] as f32];
+        let pos = [
+            coords[i][0] as f32,
+            coords[i][1] as f32,
+            coords[i][2] as f32,
+        ];
         splat_atom(&mut buf, ch, pos, origin, gnina_xs_radius(a.ad));
     }
 
-    Tensor::from_vec(buf, (GRID_DIM, NUM_CHANNELS, GRID_DIM, GRID_DIM), &Device::Cpu)
-        .map_err(err_msg)
+    Tensor::from_vec(
+        buf,
+        (GRID_DIM, NUM_CHANNELS, GRID_DIM, GRID_DIM),
+        &Device::Cpu,
+    )
+    .map_err(err_msg)
 }

@@ -876,8 +876,7 @@ fn eval_rotations_raw(
                         }
                     }
                     picked
-                }
-                ;
+                };
                 best.into_iter()
                     .map(|(s, k)| {
                         let tx = k / (n * n);
@@ -1156,7 +1155,10 @@ pub fn fft_search_with_zoom_split(
                 &lig_inv_cnt,
             );
             for chunk in fallback_hits.chunks(26) {
-                if let Some(best) = chunk.iter().max_by(|a, b| a.fft_score.total_cmp(&b.fft_score)) {
+                if let Some(best) = chunk
+                    .iter()
+                    .max_by(|a, b| a.fft_score.total_cmp(&b.fft_score))
+                {
                     let mut fallback_hit = best.clone();
                     fallback_hit.is_uniform_fallback = true;
                     hits.push(fallback_hit);

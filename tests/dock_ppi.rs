@@ -15,9 +15,18 @@ use spice_engine::dock::ppi::*;
 #[test]
 fn pocket_profile_respects_budget_ceilings_below_default_minima() {
     let protein = PpiProtein::from_atoms(vec![PpiAtom {
-        pos: [0.0; 3], radius: 1.7, charge: 0.0, xs: 0, atom_name: "CA".into(),
-        is_ca: true, backbone: BackboneRole::Ca, chain_idx: 0, residue_idx: 0, aa_idx: 0,
-    }]).unwrap();
+        pos: [0.0; 3],
+        radius: 1.7,
+        charge: 0.0,
+        xs: 0,
+        atom_name: "CA".into(),
+        is_ca: true,
+        backbone: BackboneRole::Ca,
+        chain_idx: 0,
+        residue_idx: 0,
+        aa_idx: 0,
+    }])
+    .unwrap();
     let mut cfg = PpiDockConfig::default();
     cfg.max_clusters = 3;
     let p = &mut cfg.adaptive_sampling;
@@ -30,34 +39,51 @@ fn pocket_profile_respects_budget_ceilings_below_default_minima() {
     p.max_refine_top_n = 2;
     let plan = plan_pocket_sampling(&protein, &protein, &cfg);
     assert!(plan.profile.is_some());
-    assert_eq!((plan.rotations, plan.top_per_rotation, plan.secondary_peaks), (160, 1, 0));
+    assert_eq!(
+        (plan.rotations, plan.top_per_rotation, plan.secondary_peaks),
+        (160, 1, 0)
+    );
     assert_eq!((plan.max_hits, plan.zoom_top_k), (32, 0));
-    assert_eq!((plan.max_clusters, plan.refine_top_n, plan.semi_flex_top_n), (3, 2, 2));
+    assert_eq!(
+        (plan.max_clusters, plan.refine_top_n, plan.semi_flex_top_n),
+        (3, 2, 2)
+    );
 }
 
 #[test]
 fn one_seed_can_return_a_distinct_secondary_translation() {
     let atom = |x, residue_idx| PpiAtom {
-        pos: [x, 0.0, 0.0], radius: 1.7, charge: 0.0, xs: 0,
-        atom_name: "CA".into(), is_ca: true, backbone: BackboneRole::Ca,
-        chain_idx: 0, residue_idx, aa_idx: 0,
+        pos: [x, 0.0, 0.0],
+        radius: 1.7,
+        charge: 0.0,
+        xs: 0,
+        atom_name: "CA".into(),
+        is_ca: true,
+        backbone: BackboneRole::Ca,
+        chain_idx: 0,
+        residue_idx,
+        aa_idx: 0,
     };
     let rec = PpiProtein::from_atoms(vec![atom(-10.0, 0), atom(10.0, 1)]).unwrap();
     let lig = PpiProtein::from_atoms(vec![atom(0.0, 0)]).unwrap();
     let grid = FftGridConfig {
-        pairwise_weight: 0.0, elec_weight: 0.0, secondary_peaks: 2, top_per_rotation: 1,
+        pairwise_weight: 0.0,
+        elec_weight: 0.0,
+        secondary_peaks: 2,
+        top_per_rotation: 1,
         ..Default::default()
     };
-    let (primary, secondary) = fft_search_with_zoom_split(
-        &rec, &lig, &sample_so3(1), &grid, 1, 3.0,
-    );
+    let (primary, secondary) =
+        fft_search_with_zoom_split(&rec, &lig, &sample_so3(1), &grid, 1, 3.0);
     assert_eq!(secondary.len(), 2);
     assert!(secondary.iter().all(|h| h.q == primary[0].q));
     assert!(secondary.iter().all(|h| {
         dist_sqr(h.translation, primary[0].translation) >= (4.0 * grid.spacing).powi(2) - 1e-8
     }));
-    assert!(dist_sqr(secondary[0].translation, secondary[1].translation)
-        >= (4.0 * grid.spacing).powi(2) - 1e-8);
+    assert!(
+        dist_sqr(secondary[0].translation, secondary[1].translation)
+            >= (4.0 * grid.spacing).powi(2) - 1e-8
+    );
 }
 
 #[test]
@@ -77,11 +103,36 @@ fn cluster_represents_the_best_fft_member_of_the_densest_basin() {
     .unwrap();
     let q = [1.0, 0.0, 0.0, 0.0];
     let hits = vec![
-        FftHit { q, translation: [0.0, 0.0, 0.0], fft_score: 1.0, is_uniform_fallback: false },
-        FftHit { q, translation: [-0.5, 0.0, 0.0], fft_score: 0.9, is_uniform_fallback: false },
-        FftHit { q, translation: [0.0, -0.5, 0.0], fft_score: 0.8, is_uniform_fallback: false },
-        FftHit { q, translation: [0.0, 0.0, -0.5], fft_score: 0.7, is_uniform_fallback: false },
-        FftHit { q, translation: [5.15, 5.15, 5.15], fft_score: 10.0, is_uniform_fallback: false },
+        FftHit {
+            q,
+            translation: [0.0, 0.0, 0.0],
+            fft_score: 1.0,
+            is_uniform_fallback: false,
+        },
+        FftHit {
+            q,
+            translation: [-0.5, 0.0, 0.0],
+            fft_score: 0.9,
+            is_uniform_fallback: false,
+        },
+        FftHit {
+            q,
+            translation: [0.0, -0.5, 0.0],
+            fft_score: 0.8,
+            is_uniform_fallback: false,
+        },
+        FftHit {
+            q,
+            translation: [0.0, 0.0, -0.5],
+            fft_score: 0.7,
+            is_uniform_fallback: false,
+        },
+        FftHit {
+            q,
+            translation: [5.15, 5.15, 5.15],
+            fft_score: 10.0,
+            is_uniform_fallback: false,
+        },
     ];
     let clusters = cluster_hits(&lig, &hits, 9.0, 1);
     assert_eq!(clusters.len(), 1);
@@ -188,7 +239,11 @@ fn real_fft_3d_matches_naive_correlation() {
     rfft.forward_real(&mut r_in, &mut r_hat, &mut sc);
     rfft.forward_real(&mut l_in, &mut l_hat, &mut sc);
 
-    let mut prod: Vec<Complex<f32>> = r_hat.iter().zip(&l_hat).map(|(&a, &b)| a * b.conj()).collect();
+    let mut prod: Vec<Complex<f32>> = r_hat
+        .iter()
+        .zip(&l_hat)
+        .map(|(&a, &b)| a * b.conj())
+        .collect();
     let mut out = vec![0.0f32; n3];
     rfft.inverse_real(&mut prod, &mut out, &mut sc);
     let got = (out[idx(shift.0, shift.1, shift.2)] as f64) / (n3 as f64);
@@ -216,7 +271,10 @@ fn mj96_eigendecomposition_captures_majority_variance() {
             max_err = max_err.max((rec - s[i][j]).abs());
         }
     }
-    assert!(max_err < 1e-10, "Jacobi reconstruction error too high: {max_err}");
+    assert!(
+        max_err < 1e-10,
+        "Jacobi reconstruction error too high: {max_err}"
+    );
 
     let eig = PairwiseEigen::mj96();
     eprintln!(
@@ -295,13 +353,21 @@ fn redocks_barnase_barstar_1brs_blind_and_guided() {
         best_rmsd < 10.0,
         "blind PPI docking failed to recover 1BRS within CAPRI 10 Å: best_rmsd={best_rmsd:.2}"
     );
-    assert!(bp.buried_sasa > 500.0, "expected substantial buried SASA, got {}", bp.buried_sasa);
+    assert!(
+        bp.buried_sasa > 500.0,
+        "expected substantial buried SASA, got {}",
+        bp.buried_sasa
+    );
 
     // 2) Information-driven (HADDOCK-style) docking: mask receptor to true interface residues (< 6 Å)
     let mut active_rec: Vec<usize> = rec
         .atoms
         .iter()
-        .filter(|ra| native_coords.iter().any(|&lp| dist_sqr(ra.pos, lp) < 6.0 * 6.0))
+        .filter(|ra| {
+            native_coords
+                .iter()
+                .any(|&lp| dist_sqr(ra.pos, lp) < 6.0 * 6.0)
+        })
         .map(|ra| ra.residue_idx)
         .collect();
     active_rec.sort_unstable();
@@ -324,7 +390,10 @@ fn redocks_barnase_barstar_1brs_blind_and_guided() {
         guided.len(),
         g_best
     );
-    assert!(g_best < 5.0, "guided PPI docking should reach medium CAPRI (<5 Å): {g_best:.2}");
+    assert!(
+        g_best < 5.0,
+        "guided PPI docking should reach medium CAPRI (<5 Å): {g_best:.2}"
+    );
 }
 
 #[test]
@@ -448,7 +517,10 @@ fn patch_dock_seeding_recovers_1efn_interface() {
     let route = route_ppi_regime(rec, &lig);
     let bins = RecBins::new(rec, 8.0);
     let seeds = generate_patch_dock_seeds(rec, &lig, &bins, &route, 25);
-    assert!(!seeds.is_empty(), "expected non-empty patch dock seeds for 1EFN");
+    assert!(
+        !seeds.is_empty(),
+        "expected non-empty patch dock seeds for 1EFN"
+    );
 
     let mut cfg = PpiDockConfig::default();
     cfg.num_rotations = SO3_COARSE;
@@ -486,8 +558,16 @@ fn gbsa_obc2_and_oring_fingerprint_physics() {
         "[GBSA 1BRS native] dG_self={:.2}, dG_intra={:.2}, dE_coul={:.2}, dG_cross={:.2}, dG_pol={:.2}",
         e.delta_g_self, e.delta_g_intra, e.delta_e_coul, e.delta_g_gb_cross, e.delta_g_pol
     );
-    assert!(e.delta_g_self > 0.0, "expected positive desolvation penalty on burial, got {}", e.delta_g_self);
-    assert!(e.delta_e_coul < 0.0, "expected attractive Coulomb on 1BRS native, got {}", e.delta_e_coul);
+    assert!(
+        e.delta_g_self > 0.0,
+        "expected positive desolvation penalty on burial, got {}",
+        e.delta_g_self
+    );
+    assert!(
+        e.delta_e_coul < 0.0,
+        "expected attractive Coulomb on 1BRS native, got {}",
+        e.delta_e_coul
+    );
     assert!(
         (e.delta_e_coul + e.delta_g_gb_cross).abs() < e.delta_e_coul.abs(),
         "expected GB cross term to screen bare Coulomb: coul={}, cross={}",

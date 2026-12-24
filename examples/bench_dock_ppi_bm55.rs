@@ -749,10 +749,19 @@ fn main() {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .map(|c| [c[0].as_f64().unwrap(), c[1].as_f64().unwrap(), c[2].as_f64().unwrap()])
+                        .map(|c| {
+                            [
+                                c[0].as_f64().unwrap(),
+                                c[1].as_f64().unwrap(),
+                                c[2].as_f64().unwrap(),
+                            ]
+                        })
                         .collect();
                     let metric = eval_ctx.eval(&coords);
-                    eprintln!("STAGE dump_eval id={} dockq={:.3} lrmsd={:.2} rank={}", trace_id, metric.dockq, metric.lrmsd, value["rank"]);
+                    eprintln!(
+                        "STAGE dump_eval id={} dockq={:.3} lrmsd={:.2} rank={}",
+                        trace_id, metric.dockq, metric.lrmsd, value["rank"]
+                    );
                 }
             }
         }
@@ -831,12 +840,13 @@ fn main() {
                     {
                         pool.centered = Some((centered, shift2.sqrt(), lrmsd));
                     }
-                    let dockq = eval_ctx.eval(&transform_coords(
-                        &all_points,
-                        lig_u.centroid,
-                        hit.q,
-                        hit.translation,
-                    ))
+                    let dockq = eval_ctx
+                        .eval(&transform_coords(
+                            &all_points,
+                            lig_u.centroid,
+                            hit.q,
+                            hit.translation,
+                        ))
                         .dockq;
                     if pool.best_dockq.is_none_or(|b| dockq > b.0) {
                         pool.best_dockq = Some((dockq, pool.n, lrmsd, hit.provenance_id));
@@ -995,7 +1005,15 @@ fn main() {
         let metrics: Vec<DockQMetrics> = poses.iter().map(|p| eval_ctx.eval(&p.coords)).collect();
         if std::env::var_os("SPICE_PPI_TRACE_STAGES").is_some() {
             for (i, (pose, metric)) in poses.iter().zip(&metrics).enumerate() {
-                eprintln!("STAGE returned_eval rank={} id={} dockq={:.3} lrmsd={:.2} rank_score={:.3} uniform={}", i + 1, pose.provenance_id, metric.dockq, metric.lrmsd, pose.rank_score, pose.is_uniform_fallback);
+                eprintln!(
+                    "STAGE returned_eval rank={} id={} dockq={:.3} lrmsd={:.2} rank_score={:.3} uniform={}",
+                    i + 1,
+                    pose.provenance_id,
+                    metric.dockq,
+                    metric.lrmsd,
+                    pose.rank_score,
+                    pose.is_uniform_fallback
+                );
             }
         }
         let dq1 = metrics.first().map_or(0.0, |m| m.dockq);

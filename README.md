@@ -161,6 +161,7 @@ docs/             User, docking, TUI, browser, scoring, and release docs
 | Python and engine workflows | [`docs/guide.md`](docs/guide.md) |
 | TUI and `.secs` scripts | [`docs/tui_and_secs.md`](docs/tui_and_secs.md) |
 | Small-molecule and PPI docking | [`docs/docking.md`](docs/docking.md) |
+| Alchemical FEP and ABFE | [`docs/alchemical_fep.md`](docs/alchemical_fep.md) |
 | Lua scoring | [`docs/custom_scoring.md`](docs/custom_scoring.md) |
 | Browser ABI and demo | [`docs/web_demo.md`](docs/web_demo.md) |
 | Release process | [`docs/releasing.md`](docs/releasing.md) |

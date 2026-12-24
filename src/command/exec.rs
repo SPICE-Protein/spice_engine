@@ -7,10 +7,10 @@ use crate::metrics::{Metric, MetricsData};
 
 use super::alchemical::{execute_boresch, execute_fep};
 use super::dock::{execute_dock, execute_dock_ppi};
-use super::{CallbackAction, RuntimeEvent, parse_condition, ErrorPolicy, CheckpointPolicy};
 use super::parse::{
     METRIC_CATALOG, expand_vars, metric_canonical_name, parse_command, split_semicolons,
 };
+use super::{CallbackAction, CheckpointPolicy, ErrorPolicy, RuntimeEvent, parse_condition};
 use super::{CommandReport, CommandSession, EngineCommand, PlotAction};
 
 impl CommandSession {
@@ -59,12 +59,22 @@ impl CommandSession {
     ) -> Result<CommandReport, String> {
         self.workflow.commands_seen = self.workflow.commands_seen.saturating_add(1);
         if self.workflow.commands_seen > self.workflow.max_commands {
-            return Err(format!("workflow command limit {} exceeded", self.workflow.max_commands));
+            return Err(format!(
+                "workflow command limit {} exceeded",
+                self.workflow.max_commands
+            ));
         }
         let command = format!("{cmd:?}");
-        match self.callbacks.dispatch(&RuntimeEvent::BeforeCommand { command: command.clone() }, engine) {
+        match self.callbacks.dispatch(
+            &RuntimeEvent::BeforeCommand {
+                command: command.clone(),
+            },
+            engine,
+        ) {
             CallbackAction::Continue => {}
-            CallbackAction::Stop(reason) => return Err(format!("callback stopped command: {reason}")),
+            CallbackAction::Stop(reason) => {
+                return Err(format!("callback stopped command: {reason}"));
+            }
             CallbackAction::Error(error) => return Err(error),
         }
         let result = self.execute_inner(engine, cmd);
@@ -73,7 +83,9 @@ impl CommandSession {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(path) = self.workflow.checkpoint_path.clone() {
                 let _ = crate::checkpoint::save_checkpoint(&path, engine, Some(self));
-                let _ = self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path }, engine);
+                let _ = self
+                    .callbacks
+                    .dispatch(&RuntimeEvent::Checkpoint { path }, engine);
             }
         }
         if let CheckpointPolicy::Every(interval) = self.workflow.checkpoint_policy {
@@ -81,13 +93,20 @@ impl CommandSession {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(path) = self.workflow.checkpoint_path.clone() {
                     crate::checkpoint::save_checkpoint(&path, engine, Some(self))?;
-                    let _ = self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path }, engine);
+                    let _ = self
+                        .callbacks
+                        .dispatch(&RuntimeEvent::Checkpoint { path }, engine);
                 }
             }
         }
-        match self.callbacks.dispatch(&RuntimeEvent::AfterCommand { command, success }, engine) {
+        match self
+            .callbacks
+            .dispatch(&RuntimeEvent::AfterCommand { command, success }, engine)
+        {
             CallbackAction::Continue => {}
-            CallbackAction::Stop(reason) => return Err(format!("callback stopped after command: {reason}")),
+            CallbackAction::Stop(reason) => {
+                return Err(format!("callback stopped after command: {reason}"));
+            }
             CallbackAction::Error(error) => return Err(error),
         }
         result
@@ -140,7 +159,8 @@ impl CommandSession {
                 let mut total_steps = 0usize;
                 let mut last = self.report_with_logs(engine, Vec::new());
                 for i in 0..*count {
-                    let report = self.execute_line(engine, command)
+                    let report = self
+                        .execute_line(engine, command)
                         .map_err(|e| format!("repeat iteration {}: {e}", i + 1))?;
                     total_steps += report.steps_executed;
                     logs.extend(report.logs.clone());
@@ -158,7 +178,10 @@ impl CommandSession {
                 let mut crash_msg = None;
                 for _ in 0..*n {
                     let next_step = engine.state.step_count + 1;
-                    match self.callbacks.dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine) {
+                    match self
+                        .callbacks
+                        .dispatch(&RuntimeEvent::BeforeStep { step: next_step }, engine)
+                    {
                         CallbackAction::Continue => {}
                         CallbackAction::Stop(reason) => {
                             crash_msg = Some(format!("callback stopped run: {reason}"));
@@ -168,9 +191,18 @@ impl CommandSession {
                     }
                     let sr = engine.step(None);
                     executed += 1;
-                    match self.callbacks.dispatch(&RuntimeEvent::AfterStep { step: sr.step_count, crashed: sr.crashed }, engine) {
+                    match self.callbacks.dispatch(
+                        &RuntimeEvent::AfterStep {
+                            step: sr.step_count,
+                            crashed: sr.crashed,
+                        },
+                        engine,
+                    ) {
                         CallbackAction::Continue => {}
-                        CallbackAction::Stop(reason) => { crash_msg = Some(format!("callback stopped run: {reason}")); break; }
+                        CallbackAction::Stop(reason) => {
+                            crash_msg = Some(format!("callback stopped run: {reason}"));
+                            break;
+                        }
                         CallbackAction::Error(error) => return Err(error),
                     }
                     if sr.crashed {
@@ -378,10 +410,19 @@ impl CommandSession {
                 Ok(r)
             }
             EngineCommand::Profiler(args) => execute_profiler(self, engine, args),
-        EngineCommand::Benchmark(args) => execute_benchmark(self, engine, args),
-            EngineCommand::Analyze { name, selection, arguments } => {
-                let pairs: Vec<(&str, &str)> = arguments.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-                let result = self.analyzers.run(engine, name, selection.as_deref(), &pairs)?;
+            EngineCommand::Benchmark(args) => execute_benchmark(self, engine, args),
+            EngineCommand::Analyze {
+                name,
+                selection,
+                arguments,
+            } => {
+                let pairs: Vec<(&str, &str)> = arguments
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                let result = self
+                    .analyzers
+                    .run(engine, name, selection.as_deref(), &pairs)?;
                 let mut logs = vec![format!("analyzer {}:", result.analyzer)];
                 for (key, value) in &result.values {
                     logs.push(format!("  {key} = {value:?}"));
@@ -392,34 +433,62 @@ impl CommandSession {
             }
             EngineCommand::Select { expression } => {
                 let selection = super::resolve_selection(engine, expression)?;
-                Ok(self.report_with_logs(engine, vec![format!("selection '{}' matched {} atom(s)", selection.expression, selection.len())]))
+                Ok(self.report_with_logs(
+                    engine,
+                    vec![format!(
+                        "selection '{}' matched {} atom(s)",
+                        selection.expression,
+                        selection.len()
+                    )],
+                ))
             }
             EngineCommand::If { condition, command } => {
                 let cond = parse_condition(condition)?;
                 if cond.evaluate(&self.vars) {
                     self.execute_line(engine, command)
                 } else {
-                    Ok(self.report_with_logs(engine, vec![format!("condition '{condition}' was false")]))
+                    Ok(self.report_with_logs(
+                        engine,
+                        vec![format!("condition '{condition}' was false")],
+                    ))
                 }
             }
             EngineCommand::Workflow { action, value } => {
                 match action.as_str() {
                     "stop" => self.workflow.error_policy = ErrorPolicy::Stop,
                     "continue" => self.workflow.error_policy = ErrorPolicy::Continue,
-                    "limit" => self.workflow.max_commands = value.as_deref().ok_or("workflow limit requires a value")?.parse().map_err(|_| "workflow limit must be an integer")?,
+                    "limit" => {
+                        self.workflow.max_commands = value
+                            .as_deref()
+                            .ok_or("workflow limit requires a value")?
+                            .parse()
+                            .map_err(|_| "workflow limit must be an integer")?
+                    }
                     "checkpoint" => {
                         let raw = value.as_deref().unwrap_or("never");
                         let lower = raw.to_ascii_lowercase();
                         self.workflow.checkpoint_policy = match lower.as_str() {
                             "never" | "off" => CheckpointPolicy::Never,
                             "error" | "on_error" => CheckpointPolicy::OnError,
-                            _ => CheckpointPolicy::Every(raw.parse().map_err(|_| "checkpoint expects never, error, or a positive step count")?),
+                            _ => CheckpointPolicy::Every(raw.parse().map_err(
+                                |_| "checkpoint expects never, error, or a positive step count",
+                            )?),
                         };
                         self.workflow.checkpoint_path = Some("spice-engine-workflow.ckpt".into());
                     }
-                    other => return Err(format!("unknown workflow action '{other}' (stop | continue | limit | checkpoint)")),
+                    other => {
+                        return Err(format!(
+                            "unknown workflow action '{other}' (stop | continue | limit | checkpoint)"
+                        ));
+                    }
                 }
-                Ok(self.report_with_logs(engine, vec![format!("workflow {action} {}", value.as_deref().unwrap_or(""))]))
+                Ok(self.report_with_logs(
+                    engine,
+                    vec![format!(
+                        "workflow {action} {}",
+                        value.as_deref().unwrap_or("")
+                    )],
+                ))
             }
             EngineCommand::Dock(args) => execute_dock(self, engine, args),
             EngineCommand::DockPpi(args) => execute_dock_ppi(self, engine, args),
@@ -531,9 +600,14 @@ impl CommandSession {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     crate::checkpoint::save_checkpoint(path, engine, Some(self))?;
-                    match self.callbacks.dispatch(&RuntimeEvent::Checkpoint { path: path.clone() }, engine) {
+                    match self
+                        .callbacks
+                        .dispatch(&RuntimeEvent::Checkpoint { path: path.clone() }, engine)
+                    {
                         CallbackAction::Continue => {}
-                        CallbackAction::Stop(reason) => return Err(format!("checkpoint callback stopped: {reason}")),
+                        CallbackAction::Stop(reason) => {
+                            return Err(format!("checkpoint callback stopped: {reason}"));
+                        }
                         CallbackAction::Error(error) => return Err(error),
                     }
                     Ok(self.report_with_logs(
@@ -644,18 +718,36 @@ impl CommandSession {
     ) -> Result<CommandReport, String> {
         self.workflow.commands_seen = self.workflow.commands_seen.saturating_add(1);
         if self.workflow.commands_seen > self.workflow.max_commands {
-            return Err(format!("workflow command limit {} exceeded", self.workflow.max_commands));
+            return Err(format!(
+                "workflow command limit {} exceeded",
+                self.workflow.max_commands
+            ));
         }
-        match self.callbacks.dispatch(&RuntimeEvent::BeforeCommand { command: command.to_string() }, engine) {
+        match self.callbacks.dispatch(
+            &RuntimeEvent::BeforeCommand {
+                command: command.to_string(),
+            },
+            engine,
+        ) {
             CallbackAction::Continue => {}
-            CallbackAction::Stop(reason) => return Err(format!("callback stopped command: {reason}")),
+            CallbackAction::Stop(reason) => {
+                return Err(format!("callback stopped command: {reason}"));
+            }
             CallbackAction::Error(error) => return Err(error),
         }
         let result = handler.execute(engine, self, arguments);
         let success = result.is_ok();
-        match self.callbacks.dispatch(&RuntimeEvent::AfterCommand { command: command.to_string(), success }, engine) {
+        match self.callbacks.dispatch(
+            &RuntimeEvent::AfterCommand {
+                command: command.to_string(),
+                success,
+            },
+            engine,
+        ) {
             CallbackAction::Continue => {}
-            CallbackAction::Stop(reason) => return Err(format!("callback stopped after command: {reason}")),
+            CallbackAction::Stop(reason) => {
+                return Err(format!("callback stopped after command: {reason}"));
+            }
             CallbackAction::Error(error) => return Err(error),
         }
         result
@@ -675,7 +767,12 @@ impl CommandSession {
                 let _cmd = match parse_command(&expanded) {
                     Ok(cmd) => cmd,
                     Err(error) if self.workflow.error_policy == ErrorPolicy::Continue => {
-                        let _ = self.callbacks.dispatch(&RuntimeEvent::Error { message: format!("line {line_no}: {error}") }, engine);
+                        let _ = self.callbacks.dispatch(
+                            &RuntimeEvent::Error {
+                                message: format!("line {line_no}: {error}"),
+                            },
+                            engine,
+                        );
                         continue;
                     }
                     Err(error) => return Err(format!("line {line_no}: {error}")),
@@ -685,12 +782,21 @@ impl CommandSession {
                     Ok(report) => {
                         let quit = report.should_quit;
                         reports.push(report);
-                        if quit { return Ok(reports); }
+                        if quit {
+                            return Ok(reports);
+                        }
                     }
                     Err(error) if self.workflow.error_policy == ErrorPolicy::Continue => {
                         let message = format!("line {line_no}: {error}");
-                        let _ = self.callbacks.dispatch(&RuntimeEvent::Error { message: message.clone() }, engine);
-                        reports.push(self.report_with_logs(engine, vec![format!("WARNING: {message}")]));
+                        let _ = self.callbacks.dispatch(
+                            &RuntimeEvent::Error {
+                                message: message.clone(),
+                            },
+                            engine,
+                        );
+                        reports.push(
+                            self.report_with_logs(engine, vec![format!("WARNING: {message}")]),
+                        );
                     }
                     Err(error) => return Err(format!("line {line_no}: {error}")),
                 }
@@ -712,9 +818,18 @@ impl CommandSession {
     }
 }
 
-
-fn execute_benchmark(session: &mut CommandSession, engine: &mut SpiceEngine, args: &crate::command::ProfilerArgs) -> Result<CommandReport, String> {
-    let candidates = [("auto", "dense"), ("off", "dense"), ("off", "sparse"), ("on", "dense"), ("on", "sparse")];
+fn execute_benchmark(
+    session: &mut CommandSession,
+    engine: &mut SpiceEngine,
+    args: &crate::command::ProfilerArgs,
+) -> Result<CommandReport, String> {
+    let candidates = [
+        ("auto", "dense"),
+        ("off", "dense"),
+        ("off", "sparse"),
+        ("on", "dense"),
+        ("on", "sparse"),
+    ];
     let mut best: Option<(&str, &str, f64, crate::profiler::MdProfilerReport)> = None;
     for &(water, accum) in &candidates {
         let mut trial = engine.clone();
@@ -725,28 +840,59 @@ fn execute_benchmark(session: &mut CommandSession, engine: &mut SpiceEngine, arg
         md.water_simd = water.into();
         md.water_ww_accumulator = accum.into();
         unsafe {
-            if water == "off" { std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1"); } else if water == "on" { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::set_var("SPICE_FORCE_WATER_SIMD", "1"); } else { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::remove_var("SPICE_FORCE_WATER_SIMD"); }
-            if accum == "sparse" { std::env::set_var("SPICE_WATER_WW_SPARSE", "1"); } else { std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
+            if water == "off" {
+                std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1");
+            } else if water == "on" {
+                std::env::remove_var("SPICE_DISABLE_WATER_SIMD");
+                std::env::set_var("SPICE_FORCE_WATER_SIMD", "1");
+            } else {
+                std::env::remove_var("SPICE_DISABLE_WATER_SIMD");
+                std::env::remove_var("SPICE_FORCE_WATER_SIMD");
+            }
+            if accum == "sparse" {
+                std::env::set_var("SPICE_WATER_WW_SPARSE", "1");
+            } else {
+                std::env::remove_var("SPICE_WATER_WW_SPARSE");
+            }
         }
         let report = crate::profiler::run_md_profiler(&mut trial, &md);
-        if report.crashed.is_none() && best.as_ref().map_or(true, |b| report.wall_mean_ms < b.2) { best = Some((water, accum, report.wall_mean_ms, report)); }
+        if report.crashed.is_none() && best.as_ref().map_or(true, |b| report.wall_mean_ms < b.2) {
+            best = Some((water, accum, report.wall_mean_ms, report));
+        }
     }
-    unsafe { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::remove_var("SPICE_FORCE_WATER_SIMD"); std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
-    let Some((water, accum, trial_ms, _)) = best else { return Err("all benchmark candidates crashed".into()); };
+    unsafe {
+        std::env::remove_var("SPICE_DISABLE_WATER_SIMD");
+        std::env::remove_var("SPICE_FORCE_WATER_SIMD");
+        std::env::remove_var("SPICE_WATER_WW_SPARSE");
+    }
+    let Some((water, accum, trial_ms, _)) = best else {
+        return Err("all benchmark candidates crashed".into());
+    };
     let mut selected = args.clone();
     selected.target = "benchmark".into();
     selected.md.water_simd = water.into();
     selected.md.water_ww_accumulator = accum.into();
     let report = crate::profiler::run_md_profiler(engine, &selected.md);
-    let skin = report.skin_sweep.iter().min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0).unwrap_or(2.0);
-    let pme = report.pme_sweep.iter().min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    let skin = report
+        .skin_sweep
+        .iter()
+        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|x| x.0)
+        .unwrap_or(2.0);
+    let pme = report
+        .pme_sweep
+        .iter()
+        .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
     let (spacing, alpha) = pme.map(|x| (x.0, x.1)).unwrap_or((1.0, 0.26));
     let mut logs: Vec<String> = report.to_text().lines().map(String::from).collect();
     logs.push("=== benchmark recommended .secs ===".into());
     logs.push(format!("# fastest water candidate: {trial_ms:.3} ms/step"));
     logs.push(format!("# selected: skin={skin:.2} pme_spacing={spacing:.2} pme_alpha={alpha:.3} water_simd={water} ww_accumulator={accum}"));
     logs.push(format!("# export: set SPICE_WATER_WW_SPARSE={} ; open <structure.cif> forcefield=amber19 water=opc", if accum == "sparse" { "1" } else { "0" }));
-    logs.push(format!("profiler md steps={} warmup={} sweep=none water_simd={water} water_ww_accumulator={accum}", selected.md.steps, selected.md.warmup));
+    logs.push(format!(
+        "profiler md steps={} warmup={} sweep=none water_simd={water} water_ww_accumulator={accum}",
+        selected.md.steps, selected.md.warmup
+    ));
     let mut out = session.report_with_logs(engine, logs);
     out.profiler_report = Some(report);
     Ok(out)
@@ -775,11 +921,25 @@ fn execute_profiler(
             // The command executor is single-threaded with respect to process
             // configuration; restore every temporary benchmark override below.
             unsafe {
-                if args.md.water_ww_accumulator == "sparse" { std::env::set_var("SPICE_WATER_WW_SPARSE", "1"); } else { std::env::remove_var("SPICE_WATER_WW_SPARSE"); }
-                if args.md.water_simd == "off" { std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1"); } else if args.md.water_simd == "on" { std::env::remove_var("SPICE_DISABLE_WATER_SIMD"); std::env::set_var("SPICE_FORCE_WATER_SIMD", "1"); }
+                if args.md.water_ww_accumulator == "sparse" {
+                    std::env::set_var("SPICE_WATER_WW_SPARSE", "1");
+                } else {
+                    std::env::remove_var("SPICE_WATER_WW_SPARSE");
+                }
+                if args.md.water_simd == "off" {
+                    std::env::set_var("SPICE_DISABLE_WATER_SIMD", "1");
+                } else if args.md.water_simd == "on" {
+                    std::env::remove_var("SPICE_DISABLE_WATER_SIMD");
+                    std::env::set_var("SPICE_FORCE_WATER_SIMD", "1");
+                }
             }
             let report = crate::profiler::run_md_profiler(engine, &args.md);
-            unsafe { match old_ww { Some(v) => std::env::set_var("SPICE_WATER_WW_SPARSE", v), None => std::env::remove_var("SPICE_WATER_WW_SPARSE") } };
+            unsafe {
+                match old_ww {
+                    Some(v) => std::env::set_var("SPICE_WATER_WW_SPARSE", v),
+                    None => std::env::remove_var("SPICE_WATER_WW_SPARSE"),
+                }
+            };
 
             // Pretty human-facing report (machine, host state, system params,
             // usage, timing, phase chart, step classes, layout, sweeps). The
@@ -787,15 +947,29 @@ fn execute_profiler(
             // `CommandReport.profiler.to_lines()` / `to_kv_lines()`.
             let mut logs: Vec<String> = report.to_text().lines().map(String::from).collect();
             if args.target == "benchmark" || args.target == "md" && false {
-                let skin = report.skin_sweep.iter().min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0).unwrap_or(2.0);
-                let pme = report.pme_sweep.iter().min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+                let skin = report
+                    .skin_sweep
+                    .iter()
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|x| x.0)
+                    .unwrap_or(2.0);
+                let pme = report
+                    .pme_sweep
+                    .iter()
+                    .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
                 let (spacing, alpha) = pme.map(|x| (x.0, x.1)).unwrap_or((1.0, 0.26));
                 logs.push("=== benchmark recommended .secs ===".into());
                 logs.push(format!("# selected by profiler: skin={skin:.2} pme_spacing={spacing:.2} pme_alpha={alpha:.3} water_simd={} ww_accumulator={}", args.md.water_simd, args.md.water_ww_accumulator));
                 logs.push(format!("set skin {skin:.3}"));
                 logs.push(format!("# Apply these at build time: open <structure.cif> box_pad=10 forcefield=amber19 water=opc"));
-                logs.push(format!("profiler md steps={} warmup={} sweep=none", args.md.steps, args.md.warmup));
-                logs.push("# Optional A/B: water_simd=auto|on|off water_ww_accumulator=dense|sparse".into());
+                logs.push(format!(
+                    "profiler md steps={} warmup={} sweep=none",
+                    args.md.steps, args.md.warmup
+                ));
+                logs.push(
+                    "# Optional A/B: water_simd=auto|on|off water_ww_accumulator=dense|sparse"
+                        .into(),
+                );
             }
             if report.crashed.is_some() {
                 logs.push("WARNING: profiler stopped early because the simulation crashed".into());
@@ -929,7 +1103,8 @@ fn help_lines(topic: Option<&str>) -> Vec<String> {
         if t.eq_ignore_ascii_case("simulation") {
             return vec![
                 "Simulation: run [N], repeat N <command>, step [N], pause, resume".into(),
-                "Controls: equilibrate, set temp|dt|gamma|pressure|integrator, reset velocities".into(),
+                "Controls: equilibrate, set temp|dt|gamma|pressure|integrator, reset velocities"
+                    .into(),
                 "State: save state <file>, load state <file>, status, vars".into(),
             ];
         }

@@ -13,8 +13,8 @@ pub mod bindings {
     });
 }
 
-use bindings::spice::plugin::types::{Action, Event, Metric, PluginInfo, PluginOption};
 use bindings::Plugin;
+use bindings::spice::plugin::types::{Action, Event, Metric, PluginInfo, PluginOption};
 
 const MAX_MEMORY: usize = 64 << 20;
 const FUEL_PER_CALL: u64 = 1 << 24;
@@ -58,36 +58,50 @@ impl bindings::spice::plugin::host::Host for HostState {
         }
     }
 
-    fn get_option(
-        &mut self,
-        name: String,
-    ) -> Option<bindings::spice::plugin::types::Value> {
-        self.options.iter().find(|v| v.name == name).map(|v| v.value.clone())
+    fn get_option(&mut self, name: String) -> Option<bindings::spice::plugin::types::Value> {
+        self.options
+            .iter()
+            .find(|v| v.name == name)
+            .map(|v| v.value.clone())
     }
 
     fn current_frame(&mut self) -> bindings::spice::plugin::types::FrameInfo {
-        self.frame.frame_info.clone().unwrap_or(bindings::spice::plugin::types::FrameInfo {
-            frame_id: 0,
-            step: 0,
-            time_ps: 0.0,
-            atom_count: 0,
-            residue_count: 0,
-        })
+        self.frame
+            .frame_info
+            .clone()
+            .unwrap_or(bindings::spice::plugin::types::FrameInfo {
+                frame_id: 0,
+                step: 0,
+                time_ps: 0.0,
+                atom_count: 0,
+                residue_count: 0,
+            })
     }
 
     fn positions(
         &mut self,
         selection: bindings::spice::plugin::types::Selection,
     ) -> Result<Vec<f32>, String> {
-        self.frame.positions.get(&selection.name).cloned()
-            .ok_or_else(|| format!("positions are not attached for selection '{}'", selection.name))
+        self.frame
+            .positions
+            .get(&selection.name)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "positions are not attached for selection '{}'",
+                    selection.name
+                )
+            })
     }
 
     fn select(
         &mut self,
         expression: String,
     ) -> Result<bindings::spice::plugin::types::Selection, String> {
-        self.frame.selections.get(&expression).cloned()
+        self.frame
+            .selections
+            .get(&expression)
+            .cloned()
             .ok_or_else(|| format!("selection provider has no expression '{expression}'"))
     }
 }
@@ -115,8 +129,8 @@ impl PluginInstance {
         let mut store = Store::new(&engine, HostState::default());
         store.limiter(|state| &mut state.limits);
         store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())?;
-        let plugin = Plugin::instantiate(&mut store, &component, &linker)
-            .map_err(|e| e.to_string())?;
+        let plugin =
+            Plugin::instantiate(&mut store, &component, &linker).map_err(|e| e.to_string())?;
         Ok(Self { store, plugin })
     }
 

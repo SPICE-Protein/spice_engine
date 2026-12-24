@@ -10,9 +10,9 @@ pub mod actions;
 pub mod builder;
 pub mod checkpoint;
 pub mod command;
-pub mod domain;
 #[cfg(feature = "dock")]
 pub mod dock;
+pub mod domain;
 pub mod engine;
 pub mod env;
 pub mod equilibrate;
@@ -38,7 +38,9 @@ pub mod ffi;
 pub mod web;
 
 pub use actions::{ActionMask, EnvDelta, ForceAction};
-pub use builder::{BuildOptions, build_mutant_by_solvent_reuse, build_system, build_system_from_components};
+pub use builder::{
+    BuildOptions, build_mutant_by_solvent_reuse, build_system, build_system_from_components,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use checkpoint::{load_checkpoint, save_checkpoint};
 pub use checkpoint::{load_from_bytes, save_to_bytes};
@@ -61,20 +63,25 @@ pub use forcefield::{
 };
 #[cfg(target_arch = "x86_64")]
 pub use forcefield::{PairBatch16, PairResult16};
-pub use metrics::{Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions, MetricsResult, read_metrics};
-pub use mutate::{Mutation, apply_mutations, validate_sequence};
-pub use profiler::{
-    MdProfilerArgs, MdProfilerReport, StepClassSummary, run_md_profiler, run_md_profiler_engine,
+pub use metrics::{
+    Metric, Metrics, MetricsConfig, MetricsData, MetricsOptions, MetricsResult, read_metrics,
 };
+pub use mutate::{Mutation, apply_mutations, validate_sequence};
 pub use pocket::{
     AdvancedPocketFeatures, GridStatus, NativePocket, PocketDelta, analyze_pocket_trajectory,
     calculate_advanced_features, calculate_engine_pockets, calculate_pocket_delta,
     calculate_pockets_native, is_atom_hydrophobic,
 };
 pub use pool::{EnginePool, EngineWorker};
+pub use profiler::{
+    MdProfilerArgs, MdProfilerReport, StepClassSummary, run_md_profiler, run_md_profiler_engine,
+};
 pub use rna::{RnaStructureInput, build_rna_from_input, validate_rna_input};
 pub use structure::{AtomInput, StructureInput, atoms_to_mmcif, build_from_input};
-pub use system::{ComponentInteraction, ComponentKind, ComponentTopology, PreparedComponent, SystemInput, SystemTopology};
+pub use system::{
+    ComponentInteraction, ComponentKind, ComponentTopology, PreparedComponent, SystemInput,
+    SystemTopology,
+};
 pub use topology::{ProteinTopology, ResidueInfo};
 
 #[cfg(feature = "python")]

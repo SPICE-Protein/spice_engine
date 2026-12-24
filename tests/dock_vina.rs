@@ -21,10 +21,9 @@ fn load_1iep() -> (Receptor, Ligand) {
         &std::fs::read_to_string("data/test/dock/1iep_receptor.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap())
+            .unwrap();
     (rec, lig)
 }
 
@@ -137,7 +136,10 @@ fn docks_1iep_ad42_scoring() {
         min_rmsd
     );
     assert!(best.affinity < -9.0, "AD4.2 affinity {}", best.affinity);
-    assert!(min_rmsd < 3.5, "AD4.2 no pose near crystal pose: {min_rmsd}");
+    assert!(
+        min_rmsd < 3.5,
+        "AD4.2 no pose near crystal pose: {min_rmsd}"
+    );
 }
 
 #[test]
@@ -150,7 +152,10 @@ fn docks_1fpu_with_flexible_sidechain() {
     let lig_txt = std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap();
     let lig = Ligand::from_pdbqt_flex(&lig_txt, &flex_txt, &rec).unwrap();
 
-    assert!(lig.num_flex_atoms() > 0, "expected flexible side-chain atoms");
+    assert!(
+        lig.num_flex_atoms() > 0,
+        "expected flexible side-chain atoms"
+    );
     assert!(lig.num_torsions() > 7, "expected ligand + flex torsions");
     assert!(!lig.pairs.inter.is_empty(), "expected ligand-flex pairs");
 
@@ -188,10 +193,9 @@ fn docks_bace1_macrocycle_with_glue_atoms() {
         &std::fs::read_to_string("data/test/dock/BACE_1_receptor.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/BACE_1_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/BACE_1_ligand.pdbqt").unwrap())
+            .unwrap();
     assert_eq!(
         lig.pairs.glue.len(),
         2,
@@ -216,7 +220,11 @@ fn docks_bace1_macrocycle_with_glue_atoms() {
         best.affinity, best.inter, max_glue_dist
     );
     // Vina 1.2.5 scores the reference BACE-1 MODEL 1 at inter = -18.08, affinity = -8.01 (21.5 tors).
-    assert!(best.affinity < -5.5, "Macrocycle affinity {}", best.affinity);
+    assert!(
+        best.affinity < -5.5,
+        "Macrocycle affinity {}",
+        best.affinity
+    );
     assert!(best.inter < -12.0, "Macrocycle inter {}", best.inter);
     assert!(
         max_glue_dist < 0.5,
@@ -261,25 +269,86 @@ fn builds_and_docks_ligand_from_gaff2_generic_atoms() {
         poses.len(),
         min_rmsd
     );
-    assert!(best.affinity < -10.0, "SDF ligand affinity {}", best.affinity);
-    assert!(min_rmsd < 3.0, "SDF ligand no pose near crystal: {min_rmsd}");
+    assert!(
+        best.affinity < -10.0,
+        "SDF ligand affinity {}",
+        best.affinity
+    );
+    assert!(
+        min_rmsd < 3.0,
+        "SDF ligand no pose near crystal: {min_rmsd}"
+    );
 
     // 2) Verify GAFF2 amide bond is rigid while aliphatic C-C single bond is rotatable.
     let atoms = vec![
-        MolAtom { symbol: "C".into(), ff_type: Some("c3".into()), pos: [0.0, 0.0, 0.0], charge: 0.0 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c3".into()), pos: [1.5, 0.0, 0.0], charge: 0.0 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c".into()), pos: [2.5, 1.1, 0.0], charge: 0.5 },
-        MolAtom { symbol: "O".into(), ff_type: Some("o".into()), pos: [2.5, 2.3, 0.0], charge: -0.5 },
-        MolAtom { symbol: "N".into(), ff_type: Some("n".into()), pos: [3.6, 0.4, 0.0], charge: -0.4 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c3".into()), pos: [4.8, 1.2, 0.0], charge: 0.4 },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c3".into()),
+            pos: [0.0, 0.0, 0.0],
+            charge: 0.0,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c3".into()),
+            pos: [1.5, 0.0, 0.0],
+            charge: 0.0,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c".into()),
+            pos: [2.5, 1.1, 0.0],
+            charge: 0.5,
+        },
+        MolAtom {
+            symbol: "O".into(),
+            ff_type: Some("o".into()),
+            pos: [2.5, 2.3, 0.0],
+            charge: -0.5,
+        },
+        MolAtom {
+            symbol: "N".into(),
+            ff_type: Some("n".into()),
+            pos: [3.6, 0.4, 0.0],
+            charge: -0.4,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c3".into()),
+            pos: [4.8, 1.2, 0.0],
+            charge: 0.4,
+        },
     ];
     let bonds = vec![
-        MolBond { a: 0, b: 1, order: Order::Single },
-        MolBond { a: 1, b: 2, order: Order::Single }, // rotatable (c3-c)
-        MolBond { a: 2, b: 3, order: Order::Double },
-        MolBond { a: 2, b: 4, order: Order::Single }, // amide (c-n) -> rigid!
-        MolBond { a: 4, b: 5, order: Order::Single }, // terminal heavy-deg(5)==1 -> rigid
+        MolBond {
+            a: 0,
+            b: 1,
+            order: Order::Single,
+        },
+        MolBond {
+            a: 1,
+            b: 2,
+            order: Order::Single,
+        }, // rotatable (c3-c)
+        MolBond {
+            a: 2,
+            b: 3,
+            order: Order::Double,
+        },
+        MolBond {
+            a: 2,
+            b: 4,
+            order: Order::Single,
+        }, // amide (c-n) -> rigid!
+        MolBond {
+            a: 4,
+            b: 5,
+            order: Order::Single,
+        }, // terminal heavy-deg(5)==1 -> rigid
     ];
     let mol = ligand_from_mol(&atoms, &bonds).unwrap();
-    assert_eq!(mol.num_torsions(), 1, "only the non-amide internal single bond should rotate");
+    assert_eq!(
+        mol.num_torsions(),
+        1,
+        "only the non-amide internal single bond should rotate"
+    );
 }

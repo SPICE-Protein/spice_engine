@@ -36,7 +36,11 @@ impl GridDims {
             begin[k] = center[k] - span / 2.0;
             end[k] = begin[k] + span;
         }
-        GridDims { begin, end, n_voxels }
+        GridDims {
+            begin,
+            end,
+            n_voxels,
+        }
     }
     pub fn corner1(&self) -> Vec3 {
         self.begin
@@ -76,13 +80,29 @@ impl AtomBins {
         let pts: Vec<RecAtom> = rec
             .atoms
             .iter()
-            .filter(|a| if ad4 { ad_kind(a.ad).is_some() && !ad_is_glue_dummy(a.ad) } else { (a.xs as usize) < XS_COUNT })
-            .map(|a| RecAtom { p: a.coords, xs: a.xs, ad: a.ad, q: a.charge })
+            .filter(|a| {
+                if ad4 {
+                    ad_kind(a.ad).is_some() && !ad_is_glue_dummy(a.ad)
+                } else {
+                    (a.xs as usize) < XS_COUNT
+                }
+            })
+            .map(|a| RecAtom {
+                p: a.coords,
+                xs: a.xs,
+                ad: a.ad,
+                q: a.charge,
+            })
             .collect();
         let lo = pts.iter().fold([f64::MAX; 3], |m, a| {
             [m[0].min(a.p[0]), m[1].min(a.p[1]), m[2].min(a.p[2])]
         });
-        let mut b = AtomBins { cell, reach, lo, map: Default::default() };
+        let mut b = AtomBins {
+            cell,
+            reach,
+            lo,
+            map: Default::default(),
+        };
         for a in pts {
             b.map.entry(b.key(a.p)).or_default().push(a);
         }
@@ -149,8 +169,10 @@ impl Grid {
                 s[i] -= a[i] as f64;
             }
         }
-        let penalty =
-            slope * (miss[0] * self.factor_inv[0] + miss[1] * self.factor_inv[1] + miss[2] * self.factor_inv[2]);
+        let penalty = slope
+            * (miss[0] * self.factor_inv[0]
+                + miss[1] * self.factor_inv[1]
+                + miss[2] * self.factor_inv[2]);
         let (x0, y0, z0) = (a[0], a[1], a[2]);
         let (x1, y1, z1) = (x0 + 1, y0 + 1, z0 + 1);
         let f000 = self.at(x0, y0, z0);
@@ -218,7 +240,12 @@ impl Layout {
             factor[k] = (dim[k] - 1) as f64 / range;
             factor_inv[k] = 1.0 / factor[k];
         }
-        Layout { dim, factor, factor_inv, begin: dims.begin }
+        Layout {
+            dim,
+            factor,
+            factor_inv,
+            begin: dims.begin,
+        }
     }
     fn probe(&self, x: usize, y: usize, z: usize) -> Vec3 {
         [
@@ -234,7 +261,13 @@ impl Layout {
             let _ = n_maps;
             data[x * plane..(x + 1) * plane].copy_from_slice(&slab[j * plane..(j + 1) * plane]);
         }
-        Grid { init: self.begin, factor: self.factor, factor_inv: self.factor_inv, dim: self.dim, data }
+        Grid {
+            init: self.begin,
+            factor: self.factor,
+            factor_inv: self.factor_inv,
+            dim: self.dim,
+            data,
+        }
     }
 }
 
@@ -265,7 +298,8 @@ impl GridMaps {
                             let r2 = dist_sqr(a.p, probe);
                             if r2 <= precalc.cutoff_sqr {
                                 for (j, &t2) in wanted.iter().enumerate() {
-                                    out[j * plane + y * lay.dim[2] + z] += precalc.table(a.xs, t2).eval_fast(r2);
+                                    out[j * plane + y * lay.dim[2] + z] +=
+                                        precalc.table(a.xs, t2).eval_fast(r2);
                                 }
                             }
                         });
@@ -283,7 +317,11 @@ impl GridMaps {
 
     fn grid(&self, k: &AtomKey) -> Option<&Grid> {
         let t = xs_grid_type(k.xs)?;
-        Some(self.grids[t as usize].as_ref().expect("grid for ligand atom type was not built"))
+        Some(
+            self.grids[t as usize]
+                .as_ref()
+                .expect("grid for ligand atom type was not built"),
+        )
     }
 }
 
@@ -345,7 +383,12 @@ impl Ad4Maps {
         let n_t = wanted.len();
         // charge-independent pair tables for (probe type, receptor AD type)
         let rec_types: Vec<u8> = {
-            let mut v: Vec<u8> = rec.atoms.iter().map(|a| a.ad).filter(|&a| ad_kind(a).is_some()).collect();
+            let mut v: Vec<u8> = rec
+                .atoms
+                .iter()
+                .map(|a| a.ad)
+                .filter(|&a| ad_kind(a).is_some())
+                .collect();
             v.sort_unstable();
             v.dedup();
             v
@@ -358,14 +401,27 @@ impl Ad4Maps {
         let mut tables: Vec<PairTable> = Vec::new();
         for &t in &wanted {
             for &r in &rec_types {
-                let (a, b) = (AtomKey { ad: t, xs: XS_NONE, charge: 0.0 }, AtomKey { ad: r, xs: XS_NONE, charge: 0.0 });
+                let (a, b) = (
+                    AtomKey {
+                        ad: t,
+                        xs: XS_NONE,
+                        charge: 0.0,
+                    },
+                    AtomKey {
+                        ad: r,
+                        xs: XS_NONE,
+                        charge: 0.0,
+                    },
+                );
                 let kt = ad_kind(t).unwrap();
                 let kr = ad_kind(r).unwrap();
                 tables.push(PairTable::build(
                     &|d| {
                         AD4_W_VDW * pair_vdw_scaled(&a, &b, d, vdw_scale)
                             + AD4_W_HB * pair_hb(&a, &b, d)
-                            + AD4_W_DSOLV * (kt.solvation * kr.volume + kr.solvation * kt.volume) * ad4_solv_gauss(d)
+                            + AD4_W_DSOLV
+                                * (kt.solvation * kr.volume + kr.solvation * kt.volume)
+                                * ad4_solv_gauss(d)
                     },
                     cutoff_sqr,
                 ));
@@ -428,8 +484,12 @@ impl Inter for Ad4Maps {
         let mut e = 0.0;
         for i in 0..keys.len() {
             grad[i] = [0.0; 3];
-            let Some(t) = ad4_map_type(keys[i].ad) else { continue };
-            let g = self.types[t as usize].as_ref().expect("AD4 map for ligand atom type was not built");
+            let Some(t) = ad4_map_type(keys[i].ad) else {
+                continue;
+            };
+            let g = self.types[t as usize]
+                .as_ref()
+                .expect("AD4 map for ligand atom type was not built");
             let mut d = [0.0; 3];
             e += g.evaluate(coords[i], self.slope, v, Some(&mut d));
             grad[i] = d;
@@ -444,8 +504,12 @@ impl Inter for Ad4Maps {
     fn eval(&self, keys: &[AtomKey], coords: &[Vec3], v: f64) -> f64 {
         let mut e = 0.0;
         for i in 0..keys.len() {
-            let Some(t) = ad4_map_type(keys[i].ad) else { continue };
-            let g = self.types[t as usize].as_ref().expect("AD4 map for ligand atom type was not built");
+            let Some(t) = ad4_map_type(keys[i].ad) else {
+                continue;
+            };
+            let g = self.types[t as usize]
+                .as_ref()
+                .expect("AD4 map for ligand atom type was not built");
             let q = keys[i].charge;
             e += g.evaluate(coords[i], self.slope, v, None)
                 + self.elec.evaluate(coords[i], self.slope, v, None) * q
@@ -465,10 +529,20 @@ pub struct DirectInter<'a> {
 
 impl<'a> DirectInter<'a> {
     pub fn new(rec: &Receptor, dims: GridDims, precalc: &'a Precalc, slope: f64) -> Self {
-        DirectInter { bins: AtomBins::new(rec, precalc.cutoff_sqr.sqrt(), 1, false), precalc, dims, slope }
+        DirectInter {
+            bins: AtomBins::new(rec, precalc.cutoff_sqr.sqrt(), 1, false),
+            precalc,
+            dims,
+            slope,
+        }
     }
     pub fn with_slope(&self, slope: f64) -> DirectInter<'a> {
-        DirectInter { bins: self.bins.clone(), precalc: self.precalc, dims: self.dims.clone(), slope }
+        DirectInter {
+            bins: self.bins.clone(),
+            precalc: self.precalc,
+            dims: self.dims.clone(),
+            slope,
+        }
     }
     pub fn within(&self, keys: &[AtomKey], coords: &[Vec3]) -> bool {
         self.dims.within(keys, coords, 0.0)
@@ -498,7 +572,9 @@ impl Inter for DirectInter<'_> {
         let mut e = 0.0;
         for i in 0..keys.len() {
             grad[i] = [0.0; 3];
-            let Some(t1) = xs_grid_type(keys[i].xs) else { continue };
+            let Some(t1) = xs_grid_type(keys[i].xs) else {
+                continue;
+            };
             let (adj, oob_d, pen) = self.clamp(coords[i]);
             let mut this_e = 0.0;
             let mut d = [0.0; 3];
@@ -520,7 +596,9 @@ impl Inter for DirectInter<'_> {
     fn eval(&self, keys: &[AtomKey], coords: &[Vec3], v: f64) -> f64 {
         let mut e = 0.0;
         for i in 0..keys.len() {
-            let Some(t1) = xs_grid_type(keys[i].xs) else { continue };
+            let Some(t1) = xs_grid_type(keys[i].xs) else {
+                continue;
+            };
             let (adj, _, pen) = self.clamp(coords[i]);
             let mut this_e = 0.0;
             self.bins.near(adj, |a| {

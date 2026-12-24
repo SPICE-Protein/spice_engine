@@ -118,10 +118,7 @@ pub fn eval_pmi_contacts(
             if d < 2.0 {
                 clashes += 1;
             }
-            if d < 4.0
-                && xs_is_hydrophobic(la.xs)
-                && xs_is_hydrophobic(ra.xs)
-            {
+            if d < 4.0 && xs_is_hydrophobic(la.xs) && xs_is_hydrophobic(ra.xs) {
                 hydrophobic_contacts += 1;
             }
             if d < 3.5 && xs_h_bond_possible(la.xs, ra.xs) {
@@ -144,7 +141,13 @@ pub fn eval_pmi_contacts(
     if min_contact_dist == f64::MAX {
         min_contact_dist = 0.0;
     }
-    PmiContactMetrics { hydrophobic_contacts, polar_contacts, clashes, min_contact_dist, vdw_rep_total }
+    PmiContactMetrics {
+        hydrophobic_contacts,
+        polar_contacts,
+        clashes,
+        min_contact_dist,
+        vdw_rep_total,
+    }
 }
 
 impl ScoringKind {
@@ -180,9 +183,7 @@ impl LuaScorer {
             .map_err(|e| format!("Lua script load error: {e}"))?;
         let has_fn = lua.globals().get::<mlua::Function>("score").is_ok();
         if !has_fn {
-            return Err(
-                "Lua scoring script must define `function score(p, ctx)`".to_string(),
-            );
+            return Err("Lua scoring script must define `function score(p, ctx)`".to_string());
         }
         Ok(Self { lua })
     }
@@ -190,38 +191,59 @@ impl LuaScorer {
     /// Evaluate `score(p, ctx)` for one pose. Lower score = better rank (like Vina affinity).
     pub fn eval(&self, feat: &PmiScoreFeatures, ctx: &PmiScoreContext) -> Result<f64, String> {
         let p = self.lua.create_table().map_err(|e| e.to_string())?;
-        p.set("vina_inter", feat.vina_inter).map_err(|e| e.to_string())?;
-        p.set("vina_intra", feat.vina_intra).map_err(|e| e.to_string())?;
-        p.set("affinity", feat.affinity).map_err(|e| e.to_string())?;
+        p.set("vina_inter", feat.vina_inter)
+            .map_err(|e| e.to_string())?;
+        p.set("vina_intra", feat.vina_intra)
+            .map_err(|e| e.to_string())?;
+        p.set("affinity", feat.affinity)
+            .map_err(|e| e.to_string())?;
         p.set("inter", feat.inter).map_err(|e| e.to_string())?;
         p.set("intra", feat.intra).map_err(|e| e.to_string())?;
-        p.set("num_ligand_atoms", feat.num_ligand_atoms).map_err(|e| e.to_string())?;
-        p.set("num_rotatable_bonds", feat.num_rotatable_bonds).map_err(|e| e.to_string())?;
+        p.set("num_ligand_atoms", feat.num_ligand_atoms)
+            .map_err(|e| e.to_string())?;
+        p.set("num_rotatable_bonds", feat.num_rotatable_bonds)
+            .map_err(|e| e.to_string())?;
         p.set("torsdof", feat.torsdof).map_err(|e| e.to_string())?;
-        p.set("num_heavy_atoms", feat.num_heavy_atoms).map_err(|e| e.to_string())?;
-        p.set("num_h_bond_donors", feat.num_h_bond_donors).map_err(|e| e.to_string())?;
-        p.set("num_h_bond_acceptors", feat.num_h_bond_acceptors).map_err(|e| e.to_string())?;
-        p.set("hydrophobic_contacts", feat.hydrophobic_contacts).map_err(|e| e.to_string())?;
-        p.set("polar_contacts", feat.polar_contacts).map_err(|e| e.to_string())?;
+        p.set("num_heavy_atoms", feat.num_heavy_atoms)
+            .map_err(|e| e.to_string())?;
+        p.set("num_h_bond_donors", feat.num_h_bond_donors)
+            .map_err(|e| e.to_string())?;
+        p.set("num_h_bond_acceptors", feat.num_h_bond_acceptors)
+            .map_err(|e| e.to_string())?;
+        p.set("hydrophobic_contacts", feat.hydrophobic_contacts)
+            .map_err(|e| e.to_string())?;
+        p.set("polar_contacts", feat.polar_contacts)
+            .map_err(|e| e.to_string())?;
         p.set("clashes", feat.clashes).map_err(|e| e.to_string())?;
-        p.set("min_contact_dist", feat.min_contact_dist).map_err(|e| e.to_string())?;
-        p.set("vdw_rep_total", feat.vdw_rep_total).map_err(|e| e.to_string())?;
+        p.set("min_contact_dist", feat.min_contact_dist)
+            .map_err(|e| e.to_string())?;
+        p.set("vdw_rep_total", feat.vdw_rep_total)
+            .map_err(|e| e.to_string())?;
 
         let c = self.lua.create_table().map_err(|e| e.to_string())?;
         c.set("rec_n", ctx.rec_n).map_err(|e| e.to_string())?;
         c.set("lig_n", ctx.lig_n).map_err(|e| e.to_string())?;
-        c.set("pocket_volume", ctx.pocket_volume).map_err(|e| e.to_string())?;
-        c.set("pocket_druggability", ctx.pocket_druggability).map_err(|e| e.to_string())?;
+        c.set("pocket_volume", ctx.pocket_volume)
+            .map_err(|e| e.to_string())?;
+        c.set("pocket_druggability", ctx.pocket_druggability)
+            .map_err(|e| e.to_string())?;
         c.set("scoring", ctx.scoring).map_err(|e| e.to_string())?;
-        c.set("center", ctx.center.to_vec()).map_err(|e| e.to_string())?;
-        c.set("size", ctx.size.to_vec()).map_err(|e| e.to_string())?;
-        c.set("granularity", ctx.granularity).map_err(|e| e.to_string())?;
-        c.set("exhaustiveness", ctx.exhaustiveness).map_err(|e| e.to_string())?;
-        c.set("num_poses", ctx.num_poses).map_err(|e| e.to_string())?;
+        c.set("center", ctx.center.to_vec())
+            .map_err(|e| e.to_string())?;
+        c.set("size", ctx.size.to_vec())
+            .map_err(|e| e.to_string())?;
+        c.set("granularity", ctx.granularity)
+            .map_err(|e| e.to_string())?;
+        c.set("exhaustiveness", ctx.exhaustiveness)
+            .map_err(|e| e.to_string())?;
+        c.set("num_poses", ctx.num_poses)
+            .map_err(|e| e.to_string())?;
         c.set("min_rmsd", ctx.min_rmsd).map_err(|e| e.to_string())?;
         c.set("seed", ctx.seed).map_err(|e| e.to_string())?;
-        c.set("no_refine", ctx.no_refine).map_err(|e| e.to_string())?;
-        c.set("vdw_scale", ctx.vdw_scale).map_err(|e| e.to_string())?;
+        c.set("no_refine", ctx.no_refine)
+            .map_err(|e| e.to_string())?;
+        c.set("vdw_scale", ctx.vdw_scale)
+            .map_err(|e| e.to_string())?;
 
         let func: mlua::Function = self
             .lua

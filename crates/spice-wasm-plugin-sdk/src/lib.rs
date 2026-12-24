@@ -11,8 +11,8 @@ pub mod abi {
     });
 }
 
-pub use abi::exports::spice::plugin::plugin_api::Guest;
 pub use abi::export;
+pub use abi::exports::spice::plugin::plugin_api::Guest;
 pub use abi::spice::plugin::types::{
     Action, Event, FrameInfo, Metric, PluginInfo, PluginKind, PluginOption, Selection, Value,
 };

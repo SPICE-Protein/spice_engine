@@ -22,53 +22,170 @@ const SIZE_20: [f64; 3] = [20.0, 20.0, 20.0];
 fn sample_fragment() -> (Vec<MolAtom>, Vec<MolBond>) {
     // Small drug-like benzamide fragment (phenyl ring + amide + ethyl tail: 1 rotatable bond).
     let atoms = vec![
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [0.00, 0.00, 0.00], charge: -0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [1.39, 0.00, 0.00], charge: -0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [2.09, 1.21, 0.00], charge: -0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [1.39, 2.41, 0.00], charge: -0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [0.00, 2.41, 0.00], charge: -0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("ca".into()), pos: [-0.70, 1.21, 0.00], charge: 0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c".into()), pos: [3.58, 1.21, 0.00], charge: 0.5 },
-        MolAtom { symbol: "O".into(), ff_type: Some("o".into()), pos: [4.20, 2.27, 0.00], charge: -0.5 },
-        MolAtom { symbol: "N".into(), ff_type: Some("n".into()), pos: [4.22, 0.02, 0.00], charge: -0.4 },
-        MolAtom { symbol: "H".into(), ff_type: Some("hn".into()), pos: [3.70, -0.84, 0.00], charge: 0.3 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c3".into()), pos: [5.67, -0.05, 0.00], charge: 0.1 },
-        MolAtom { symbol: "C".into(), ff_type: Some("c3".into()), pos: [6.25, -1.45, 0.00], charge: 0.0 },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [0.00, 0.00, 0.00],
+            charge: -0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [1.39, 0.00, 0.00],
+            charge: -0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [2.09, 1.21, 0.00],
+            charge: -0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [1.39, 2.41, 0.00],
+            charge: -0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [0.00, 2.41, 0.00],
+            charge: -0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("ca".into()),
+            pos: [-0.70, 1.21, 0.00],
+            charge: 0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c".into()),
+            pos: [3.58, 1.21, 0.00],
+            charge: 0.5,
+        },
+        MolAtom {
+            symbol: "O".into(),
+            ff_type: Some("o".into()),
+            pos: [4.20, 2.27, 0.00],
+            charge: -0.5,
+        },
+        MolAtom {
+            symbol: "N".into(),
+            ff_type: Some("n".into()),
+            pos: [4.22, 0.02, 0.00],
+            charge: -0.4,
+        },
+        MolAtom {
+            symbol: "H".into(),
+            ff_type: Some("hn".into()),
+            pos: [3.70, -0.84, 0.00],
+            charge: 0.3,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c3".into()),
+            pos: [5.67, -0.05, 0.00],
+            charge: 0.1,
+        },
+        MolAtom {
+            symbol: "C".into(),
+            ff_type: Some("c3".into()),
+            pos: [6.25, -1.45, 0.00],
+            charge: 0.0,
+        },
     ];
     let bonds = vec![
-        MolBond { a: 0, b: 1, order: Order::Aromatic },
-        MolBond { a: 1, b: 2, order: Order::Aromatic },
-        MolBond { a: 2, b: 3, order: Order::Aromatic },
-        MolBond { a: 3, b: 4, order: Order::Aromatic },
-        MolBond { a: 4, b: 5, order: Order::Aromatic },
-        MolBond { a: 5, b: 0, order: Order::Aromatic },
-        MolBond { a: 2, b: 6, order: Order::Single }, // rotatable (phenyl-carbonyl)
-        MolBond { a: 6, b: 7, order: Order::Double },
-        MolBond { a: 6, b: 8, order: Order::Single }, // amide (locked)
-        MolBond { a: 8, b: 9, order: Order::Single },
-        MolBond { a: 8, b: 10, order: Order::Single }, // rotatable (N-CH2)
-        MolBond { a: 10, b: 11, order: Order::Single },
+        MolBond {
+            a: 0,
+            b: 1,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 1,
+            b: 2,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 2,
+            b: 3,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 3,
+            b: 4,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 4,
+            b: 5,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 5,
+            b: 0,
+            order: Order::Aromatic,
+        },
+        MolBond {
+            a: 2,
+            b: 6,
+            order: Order::Single,
+        }, // rotatable (phenyl-carbonyl)
+        MolBond {
+            a: 6,
+            b: 7,
+            order: Order::Double,
+        },
+        MolBond {
+            a: 6,
+            b: 8,
+            order: Order::Single,
+        }, // amide (locked)
+        MolBond {
+            a: 8,
+            b: 9,
+            order: Order::Single,
+        },
+        MolBond {
+            a: 8,
+            b: 10,
+            order: Order::Single,
+        }, // rotatable (N-CH2)
+        MolBond {
+            a: 10,
+            b: 11,
+            order: Order::Single,
+        },
     ];
     (atoms, bonds)
 }
 
 #[test]
 fn soft_core_vdw_scaling_relieves_clash() {
-    let c = AtomKey { ad: AD_C, xs: XS_C_H, charge: 0.0 };
+    let c = AtomKey {
+        ad: AD_C,
+        xs: XS_C_H,
+        charge: 0.0,
+    };
     // At r = 2.6 Å (optimal C-C = 3.8 Å -> strong steric clash at scale=1.0; near optimal at scale=0.7)
     let e_hard = pair_energy_scaled(ScoringKind::Vina, &c, &c, 2.6, 1.0);
     let e_soft = pair_energy_scaled(ScoringKind::Vina, &c, &c, 2.6, 0.7);
-    assert!(e_hard > 1.0, "expected strong hard-core repulsion at 2.6 Å, got {e_hard}");
-    assert!(e_soft < 0.0, "expected favorable soft-core contact at 2.6 Å, got {e_soft}");
+    assert!(
+        e_hard > 1.0,
+        "expected strong hard-core repulsion at 2.6 Å, got {e_hard}"
+    );
+    assert!(
+        e_soft < 0.0,
+        "expected favorable soft-core contact at 2.6 Å, got {e_soft}"
+    );
 
     let rec = Receptor::from_pdbqt(
         &std::fs::read_to_string("data/test/dock/1iep_receptor.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap())
+            .unwrap();
     let mut cfg = DockConfig::new(CENTER_1IEP, SIZE_20);
     cfg.vdw_scale = 0.7;
     cfg.exhaustiveness = 2;
@@ -76,7 +193,10 @@ fn soft_core_vdw_scaling_relieves_clash() {
     let poses = dock(&rec, &lig, &cfg);
     assert!(!poses.is_empty());
     assert!(poses[0].affinity.is_finite());
-    eprintln!("[Soft-core 0.7 1IEP] best affinity {:.3}", poses[0].affinity);
+    eprintln!(
+        "[Soft-core 0.7 1IEP] best affinity {:.3}",
+        poses[0].affinity
+    );
 }
 
 #[test]
@@ -89,14 +209,21 @@ fn ensemble_docking_boltzmann_aggregation() {
         &std::fs::read_to_string("data/test/dock/1fpu_receptor_rigid.pdbqt").unwrap(),
     )
     .unwrap();
-    let lig = Ligand::from_pdbqt(
-        &std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap(),
-    )
-    .unwrap();
+    let lig =
+        Ligand::from_pdbqt(&std::fs::read_to_string("data/test/dock/1iep_ligand.pdbqt").unwrap())
+            .unwrap();
 
     let members = vec![
-        EnsembleMember { receptor: rec_a, weight: 0.6, label: "1iep".into() },
-        EnsembleMember { receptor: rec_b, weight: 0.4, label: "1fpu_rigid".into() },
+        EnsembleMember {
+            receptor: rec_a,
+            weight: 0.6,
+            label: "1iep".into(),
+        },
+        EnsembleMember {
+            receptor: rec_b,
+            weight: 0.4,
+            label: "1fpu_rigid".into(),
+        },
     ];
     let mut cfg = DockConfig::new(CENTER_1IEP, SIZE_20);
     cfg.exhaustiveness = 2;
@@ -108,7 +235,11 @@ fn ensemble_docking_boltzmann_aggregation() {
     assert!(res.boltzmann_weighted_score <= res.mean_score + 1e-9);
     assert!(res.boltzmann_free_energy.is_finite());
     assert!(!res.poses.is_empty());
-    assert!(res.poses.windows(2).all(|w| w[0].pose.affinity <= w[1].pose.affinity));
+    assert!(
+        res.poses
+            .windows(2)
+            .all(|w| w[0].pose.affinity <= w[1].pose.affinity)
+    );
     eprintln!(
         "[Ensemble RCS] best={:.3}, boltz_w={:.3}, boltz_fe={:.3}, mean={:.3}",
         res.best_score, res.boltzmann_weighted_score, res.boltzmann_free_energy, res.mean_score
@@ -131,10 +262,17 @@ fn auto_flex_ensemble_and_induced_fit_on_2lyz_engine() {
 
     // 2) Automatic pocket flexible side-chain selection + docking (no PDBQT).
     let lig_tree = tree_from_mol(&mol_atoms, &mol_bonds).unwrap();
-    let af_cfg = AutoFlexConfig { max_flex_residues: 3, pocket_radius: 6.0, clash_ligand_coords: None };
+    let af_cfg = AutoFlexConfig {
+        max_flex_residues: 3,
+        pocket_radius: 6.0,
+        clash_ligand_coords: None,
+    };
     let (rec_rigid, lig_flex, sel_res) =
         auto_flex_from_engine(&engine, lig_tree, center, size, &af_cfg).unwrap();
-    assert!(!sel_res.is_empty(), "expected auto-selected pocket flexible residues");
+    assert!(
+        !sel_res.is_empty(),
+        "expected auto-selected pocket flexible residues"
+    );
     assert!(lig_flex.num_flex_atoms() > 0, "expected movable flex atoms");
     let mut dock_cfg = DockConfig::new(center, size);
     dock_cfg.exhaustiveness = 2;
@@ -164,19 +302,30 @@ fn auto_flex_ensemble_and_induced_fit_on_2lyz_engine() {
 
     // 4) Native Induced-Fit Docking (Sherman et al. 2006): soft docking -> 5 Å backbone+sidechain
     // relaxation in SpiceEngine -> hard redocking -> IFDScore.
-    let orig_pos: Vec<[f32; 3]> =
-        engine.state.atoms.iter().map(|a| [a.posit.x, a.posit.y, a.posit.z]).collect();
+    let orig_pos: Vec<[f32; 3]> = engine
+        .state
+        .atoms
+        .iter()
+        .map(|a| [a.posit.x, a.posit.y, a.posit.z])
+        .collect();
     let mut ifd_cfg = IfdConfig::new(dock_cfg);
     ifd_cfg.n_initial_poses = 2;
     ifd_cfg.relax_md_steps = 15;
     let ifd_poses = dock_induced_fit(&mut engine, &lig_plain, &ifd_cfg).unwrap();
     assert!(!ifd_poses.is_empty(), "expected IFD poses");
     let top = &ifd_poses[0];
-    assert!(!top.mobile_residues.is_empty(), "expected pocket residues unfrozen");
+    assert!(
+        !top.mobile_residues.is_empty(),
+        "expected pocket residues unfrozen"
+    );
 
     // Verify caller's engine was completely restored.
     for (i, a) in engine.state.atoms.iter().enumerate() {
-        assert_eq!([a.posit.x, a.posit.y, a.posit.z], orig_pos[i], "atom {i} not restored");
+        assert_eq!(
+            [a.posit.x, a.posit.y, a.posit.z],
+            orig_pos[i],
+            "atom {i} not restored"
+        );
     }
 
     // Verify pocket atoms actually adapted (moved) during relaxation, while distant atoms stayed frozen.
@@ -197,7 +346,10 @@ fn auto_flex_ensemble_and_induced_fit_on_2lyz_engine() {
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
         })
         .fold(0.0f32, f32::max);
-    assert!(max_mobile_disp > 1e-4, "expected pocket atoms to move during IFD relaxation");
+    assert!(
+        max_mobile_disp > 1e-4,
+        "expected pocket atoms to move during IFD relaxation"
+    );
 
     let expected_ifd = top.pose.affinity + ifd_cfg.reorg_weight * top.reorg_energy_kcal;
     assert!((top.ifd_score - expected_ifd).abs() < 1e-9);

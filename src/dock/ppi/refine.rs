@@ -271,7 +271,11 @@ pub fn refine_joint_6dof_modes(
         for (k, mode) in rec_modes.iter().enumerate() {
             // Add the interaction gradient to the harmonic restraint gradient. Using `=`
             // here silently discarded the restraint immediately after it was accumulated.
-            g[6 + k] += rec_forces.iter().zip(mode).map(|(f, v)| dot(*f, *v)).sum::<f64>();
+            g[6 + k] += rec_forces
+                .iter()
+                .zip(mode)
+                .map(|(f, v)| dot(*f, *v))
+                .sum::<f64>();
         }
         for (k, mode) in lig_modes.iter().enumerate() {
             // The mode is defined in the ligand's local frame; transform its vector to world space.

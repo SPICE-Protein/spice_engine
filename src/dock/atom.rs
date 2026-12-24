@@ -24,7 +24,16 @@ const fn k(
     volume: f64,
     covalent: f64,
 ) -> AdKind {
-    AdKind { name, radius, depth, hb_depth, hb_radius, solvation, volume, covalent }
+    AdKind {
+        name,
+        radius,
+        depth,
+        hb_depth,
+        hb_radius,
+        solvation,
+        volume,
+        covalent,
+    }
 }
 
 pub const AD_KINDS: [AdKind; 30] = [
@@ -237,12 +246,18 @@ impl Atom {
 }
 
 pub fn max_covalent_radius() -> f64 {
-    AD_KINDS.iter().map(|k| k.covalent).fold(METAL_COVALENT, f64::max)
+    AD_KINDS
+        .iter()
+        .map(|k| k.covalent)
+        .fold(METAL_COVALENT, f64::max)
 }
 
 /// Bond graph built by `model::assign_bonds`: two atoms are bonded when closer than
 /// 1.1 × (sum of covalent radii) and `allow(i, j)` is true. Cell-listed so receptors stay O(N).
-pub fn assign_bonds_filtered(atoms: &[Atom], allow: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+pub fn assign_bonds_filtered(
+    atoms: &[Atom],
+    allow: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
     let mut bonds = vec![Vec::new(); atoms.len()];
     if atoms.is_empty() {
         return bonds;
@@ -250,7 +265,11 @@ pub fn assign_bonds_filtered(atoms: &[Atom], allow: impl Fn(usize, usize) -> boo
     const F: f64 = 1.1;
     let cell = F * 2.0 * max_covalent_radius();
     let lo = atoms.iter().fold([f64::MAX; 3], |m, a| {
-        [m[0].min(a.coords[0]), m[1].min(a.coords[1]), m[2].min(a.coords[2])]
+        [
+            m[0].min(a.coords[0]),
+            m[1].min(a.coords[1]),
+            m[2].min(a.coords[2]),
+        ]
     });
     let key = |p: [f64; 3]| {
         [
@@ -294,7 +313,11 @@ pub fn assign_bonds(atoms: &[Atom]) -> Vec<Vec<usize>> {
 }
 
 /// `model::assign_types` for atoms `range` of `atoms`, using neighbours from the whole list.
-pub fn assign_xs_types_range(atoms: &mut [Atom], bonds: &[Vec<usize>], range: std::ops::Range<usize>) {
+pub fn assign_xs_types_range(
+    atoms: &mut [Atom],
+    bonds: &[Vec<usize>],
+    range: std::ops::Range<usize>,
+) {
     let hd: Vec<bool> = atoms.iter().map(|a| a.ad == AD_HD).collect();
     let hetero: Vec<bool> = atoms.iter().map(|a| a.is_heteroatom()).collect();
     for i in range {
@@ -318,7 +341,11 @@ pub fn assign_xs_types_range(atoms: &mut [Atom], bonds: &[Vec<usize>], range: st
             XS_MET_D
         } else if ad_is_glue_carbon(a.ad) {
             let n = a.ad - AD_CG0;
-            if bonded_to_hetero { xs_c_p_cg(n) } else { xs_c_h_cg(n) }
+            if bonded_to_hetero {
+                xs_c_p_cg(n)
+            } else {
+                xs_c_h_cg(n)
+            }
         } else if ad_is_glue_dummy(a.ad) {
             xs_g(a.ad - AD_G0)
         } else {

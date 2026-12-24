@@ -50,10 +50,12 @@ fn err<T>(msg: impl Into<String>) -> PyResult<T> {
 }
 
 /// In-memory molecular structure (atom arrays), fed by Python.
-
 use super::scan::command_report_to_pydict;
 use super::structure::{build_options, resolve_env};
-use super::{PyEnv, PyMetric, PyMetricsData, PyMetricsOptions, PyStructure, PyTrajectoryConfig, PyTrajectoryFormat};
+use super::{
+    PyEnv, PyMetric, PyMetricsData, PyMetricsOptions, PyStructure, PyTrajectoryConfig,
+    PyTrajectoryFormat,
+};
 
 #[pyclass(name = "Engine", module = "spice_engine")]
 pub struct PyEngine {
@@ -1389,8 +1391,8 @@ impl PyEngine {
     /// Restore an `Engine` (including physics state and command session) from a `.ckpt` checkpoint.
     #[staticmethod]
     fn load_state(path: &str) -> PyResult<Self> {
-        let (engine, session) = crate::checkpoint::load_checkpoint(path)
-            .map_err(PyValueError::new_err)?;
+        let (engine, session) =
+            crate::checkpoint::load_checkpoint(path).map_err(PyValueError::new_err)?;
         let mut py_eng = Self::from_engine(engine);
         py_eng.command_session = session.unwrap_or_default();
         Ok(py_eng)
@@ -1510,6 +1512,43 @@ mod fast_step_tests {
         )
     }
 
+    /// Run a complete double-decoupling ABFE cycle.
+    #[pyo3(signature = (solvent_engine, complex_mol_idx=0, solvent_mol_idx=0, anchors=None, lambdas=None, equil_steps=200, prod_steps=500, sample_interval=10, dt_ps=0.002, temp_k=298.15, k_r=10.0, k_ang=10.0))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_abfe<'py>(
+        &mut self,
+        py: Python<'py>,
+        mut solvent_engine: PyRefMut<'_, PyEngine>,
+        complex_mol_idx: usize,
+        solvent_mol_idx: usize,
+        anchors: Option<Vec<usize>>,
+        lambdas: Option<Vec<f64>>,
+        equil_steps: usize,
+        prod_steps: usize,
+        sample_interval: usize,
+        dt_ps: f32,
+        temp_k: f64,
+        k_r: f64,
+        k_ang: f64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        super::alchemical::run_abfe_dict(
+            self,
+            &mut solvent_engine,
+            py,
+            complex_mol_idx,
+            solvent_mol_idx,
+            anchors,
+            lambdas,
+            equil_steps,
+            prod_steps,
+            sample_interval,
+            dt_ps,
+            temp_k,
+            k_r,
+            k_ang,
+        )
+    }
+
     /// Run a full alchemical decoupling leg for `mol_idx` and return TI, FEP, BAR, and MBAR results.
     #[pyo3(signature = (mol_idx=0, lambdas=None, equil_steps=200, prod_steps=500, sample_interval=10, dt_ps=0.002, temp_k=298.15))]
     pub fn run_alchemical_decoupling<'py>(
@@ -1535,7 +1574,6 @@ mod fast_step_tests {
             temp_k,
         )
     }
-
 }
 impl PyEngine {
     /// Shared construction tail for build / mutate_with_solvent_reuse.

@@ -34,7 +34,11 @@ pub const R_KCAL: f64 = 0.00198720425864083;
 /// added on each side and a minimum edge length of 15 Å.
 pub fn box_from_pocket(pocket: &NativePocket, padding: f64) -> (Vec3, Vec3) {
     if pocket.voxels.is_empty() {
-        let c = [pocket.center[0] as f64, pocket.center[1] as f64, pocket.center[2] as f64];
+        let c = [
+            pocket.center[0] as f64,
+            pocket.center[1] as f64,
+            pocket.center[2] as f64,
+        ];
         return (c, [20.0, 20.0, 20.0]);
     }
     let mut lo = [f64::MAX; 3];
@@ -98,19 +102,26 @@ pub fn dock_ensemble(
     cfg: &DockConfig,
     temp_k: f64,
 ) -> EnsembleResult {
-    assert!(!members.is_empty(), "ensemble must contain at least one receptor");
+    assert!(
+        !members.is_empty(),
+        "ensemble must contain at least one receptor"
+    );
     let per_member_poses: Vec<Vec<Pose>> = members
         .par_iter()
         .enumerate()
         .map(|(idx, m)| {
             let mut c = cfg.clone();
-            c.seed = cfg.seed.wrapping_add((idx as u64).wrapping_mul(0x517C_C1B7));
+            c.seed = cfg
+                .seed
+                .wrapping_add((idx as u64).wrapping_mul(0x517C_C1B7));
             dock(&m.receptor, lig, &c)
         })
         .collect();
 
-    let per_member_best: Vec<Option<Pose>> =
-        per_member_poses.iter().map(|v| v.first().cloned()).collect();
+    let per_member_best: Vec<Option<Pose>> = per_member_poses
+        .iter()
+        .map(|v| v.first().cloned())
+        .collect();
 
     // Normalize prior weights over members that produced at least one pose.
     let valid: Vec<(f64, f64)> = members
@@ -150,7 +161,11 @@ pub fn dock_ensemble(
     let mut poses = Vec::new();
     for (idx, (m, ps)) in members.iter().zip(per_member_poses).enumerate() {
         for pose in ps {
-            poses.push(EnsemblePose { member_index: idx, label: m.label.clone(), pose });
+            poses.push(EnsemblePose {
+                member_index: idx,
+                label: m.label.clone(),
+                pose,
+            });
         }
     }
     poses.sort_by(|a, b| a.pose.affinity.total_cmp(&b.pose.affinity));
@@ -210,12 +225,19 @@ pub struct AutoFlexConfig {
 
 impl Default for AutoFlexConfig {
     fn default() -> Self {
-        AutoFlexConfig { max_flex_residues: 4, pocket_radius: 5.0, clash_ligand_coords: None }
+        AutoFlexConfig {
+            max_flex_residues: 4,
+            pocket_radius: 5.0,
+            clash_ligand_coords: None,
+        }
     }
 }
 
 fn is_backbone_name(name: &str) -> bool {
-    matches!(name, "N" | "H" | "HN" | "H1" | "H2" | "H3" | "CA" | "HA" | "HA2" | "HA3" | "C" | "O" | "OXT")
+    matches!(
+        name,
+        "N" | "H" | "HN" | "H1" | "H2" | "H3" | "CA" | "HA" | "HA2" | "HA3" | "C" | "O" | "OXT"
+    )
 }
 
 /// Build a single flexible-residue `PTree` rooted at `CA`, with branches for every acyclic
@@ -280,12 +302,17 @@ fn build_sidechain_tree(
             }
             // CA (u == 0) -> CB: rotatable if CB has any non-CA neighbor (heavy or polar H)
             let is_ca_cb = u == 0;
-            let v_has_children = nb[v].iter().any(|&w| w != u && (!is_h(w) || all_atoms[nodes[w]].ad == AD_HD));
-            let u_has_children = nb[u].iter().any(|&w| w != v && (!is_h(w) || all_atoms[nodes[w]].ad == AD_HD));
+            let v_has_children = nb[v]
+                .iter()
+                .any(|&w| w != u && (!is_h(w) || all_atoms[nodes[w]].ad == AD_HD));
+            let u_has_children = nb[u]
+                .iter()
+                .any(|&w| w != v && (!is_h(w) || all_atoms[nodes[w]].ad == AD_HD));
             // Exclude terminal methyl/carboxylate/guanidinium single-H-less leaves without children;
             // allow hydroxyl (O-HD) rotation like Thr OG1-HG1.
             let both_heavy_internal = heavy_deg(u) >= 2 && heavy_deg(v) >= 2;
-            let polar_h_rotor = (all_atoms[nodes[v]].ad == AD_OA || all_atoms[nodes[v]].ad == AD_NA)
+            let polar_h_rotor = (all_atoms[nodes[v]].ad == AD_OA
+                || all_atoms[nodes[v]].ad == AD_NA)
                 && v_has_children
                 && u != 0;
             if is_ca_cb || both_heavy_internal || (polar_h_rotor && u_has_children) {
@@ -335,26 +362,49 @@ fn build_sidechain_tree(
         visited: &mut HashSet<usize>,
     ) -> PNode {
         visited.insert(g);
-        let mut pnode = PNode { atoms: Vec::new(), children: Vec::new() };
+        let mut pnode = PNode {
+            atoms: Vec::new(),
+            children: Vec::new(),
+        };
         for &u in &groups[g] {
-            pnode.atoms.push((u as u32 + 1, all_atoms[nodes[u]].clone()));
+            pnode
+                .atoms
+                .push((u as u32 + 1, all_atoms[nodes[u]].clone()));
         }
         for &u in &groups[g] {
             for &v in &nb[u] {
                 if rotatable.contains(&(u.min(v), u.max(v))) && !visited.contains(&group[v]) {
-                    let child = rec(group[v], groups, group, nb, rotatable, nodes, all_atoms, visited);
-                    pnode.children.push(PChild { from: u as u32 + 1, to: v as u32 + 1, node: child });
+                    let child = rec(
+                        group[v], groups, group, nb, rotatable, nodes, all_atoms, visited,
+                    );
+                    pnode.children.push(PChild {
+                        from: u as u32 + 1,
+                        to: v as u32 + 1,
+                        node: child,
+                    });
                 }
             }
         }
         pnode
     }
     let mut visited = HashSet::new();
-    let root = rec(root_g, &groups, &group, &nb, &rotatable, &nodes, all_atoms, &mut visited);
+    let root = rec(
+        root_g,
+        &groups,
+        &group,
+        &nb,
+        &rotatable,
+        &nodes,
+        all_atoms,
+        &mut visited,
+    );
     if root.children.is_empty() {
         return None;
     }
-    Some(PTree { root, torsdof: None })
+    Some(PTree {
+        root,
+        torsdof: None,
+    })
 }
 
 /// Automatically select pocket-lining flexible side chains from `engine`, build their torsion
@@ -389,7 +439,9 @@ pub fn auto_flex_from_engine(
         let mut ca_local = None;
         let mut sc_locals = Vec::new();
         for (&ai, name) in res.atom_indices.iter().zip(&res.atom_names) {
-            let Some(&loc) = state_to_local.get(&ai) else { continue };
+            let Some(&loc) = state_to_local.get(&ai) else {
+                continue;
+            };
             if name == "CA" {
                 ca_local = Some(loc);
             } else if !is_backbone_name(name) {
@@ -431,7 +483,13 @@ pub fn auto_flex_from_engine(
             }
         }
         if in_box && min_d2 <= r2_max {
-            cands.push(Cand { res_idx, clash_count, min_d2, ca_local, sc_locals });
+            cands.push(Cand {
+                res_idx,
+                clash_count,
+                min_d2,
+                ca_local,
+                sc_locals,
+            });
         }
     }
 

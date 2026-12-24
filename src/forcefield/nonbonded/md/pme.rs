@@ -36,7 +36,7 @@ impl MdState {
                     Some(self.neighbors_nb.soa_x.as_slice()),
                     Some(self.neighbors_nb.soa_y.as_slice()),
                     Some(self.neighbors_nb.soa_z.as_slice()),
-                )
+                ),
             };
 
         // println!("\nF short-range: {}", f_on_non_water[0]);
@@ -350,7 +350,11 @@ impl MdState {
         // The opt-in must never exceed the architectures whose dispatch
         // actually consumes batches, or the generic fallback would drop pairs.
         let water_simd_enabled = self.cfg.overrides.water_simd.unwrap_or(WATER_SIMD_ACTIVE);
-        let water_ww_simd_enabled = self.cfg.overrides.water_ww_simd.unwrap_or(water_simd_enabled);
+        let water_ww_simd_enabled = self
+            .cfg
+            .overrides
+            .water_ww_simd
+            .unwrap_or(water_simd_enabled);
         // Measurement-only stream ablation (`SPICE_WATER_SIMD_ONLY=ws|ww`) so
         // the cost split between the water-solute and water-water batches can
         // be read on one build. Gates batch *building* and the matching scalar
@@ -397,10 +401,13 @@ impl MdState {
         // Reuse the flattened pair buffer across neighbor rebuilds. The previous
         // collect() replaced the Vec on every rebuild, forcing allocator traffic
         // for roughly 1.25M records in a solvated protein box.
-        let total_pair_capacity = pairs_std_std.len() + pairs_std_water.len() + pairs_water_water.len();
+        let total_pair_capacity =
+            pairs_std_std.len() + pairs_std_water.len() + pairs_water_water.len();
         self.cpu_pairs.clear();
-        self.cpu_pairs.reserve(total_pair_capacity.saturating_sub(self.cpu_pairs.capacity()));
-        self.cpu_pairs.extend(pairs_std_std.iter().map(CompactNonBondedPair::from));
+        self.cpu_pairs
+            .reserve(total_pair_capacity.saturating_sub(self.cpu_pairs.capacity()));
+        self.cpu_pairs
+            .extend(pairs_std_std.iter().map(CompactNonBondedPair::from));
         self.cpu_pairs.extend(pairs_std_water.iter().cloned());
         self.cpu_pairs.extend(pairs_water_water.iter().cloned());
         self.water_water_candidate_count = water_water_candidate_count;

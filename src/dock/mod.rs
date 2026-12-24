@@ -54,7 +54,8 @@ pub use ifd::{IfdConfig, IfdPose, dock_induced_fit};
 pub use inter::{Ad4Maps, DirectInter, GridDims, GridMaps, Inter};
 pub use ligand::{Conf, Ligand, PairSet};
 pub use lua_score::{
-    PmiContactMetrics, PmiScoreContext, PmiScoreFeatures, apply_lua_rescoring as apply_pmi_lua_rescoring,
+    PmiContactMetrics, PmiScoreContext, PmiScoreFeatures,
+    apply_lua_rescoring as apply_pmi_lua_rescoring,
 };
 pub use pdbqt::{ParseError, Receptor};
 pub use scoring::{Precalc, ScoringKind};
@@ -143,7 +144,10 @@ pub struct Pose {
 /// (`< 0.70 * (r_i + r_j)`) or protein–ligand (`< 0.75 * (r_lig + r_rec)`, metal `< 1.6 Å`) clash.
 pub fn is_pb_clash_free(rec: &Receptor, lig: &Ligand, coords: &[Vec3]) -> bool {
     use atom::{AD_CA, AD_FE, AD_MG, AD_MN, AD_NONE, AD_ZN, xs_radius};
-    if coords[..lig.n_ligand].iter().any(|p| p.iter().any(|x| !x.is_finite())) {
+    if coords[..lig.n_ligand]
+        .iter()
+        .any(|p| p.iter().any(|x| !x.is_finite()))
+    {
         return false;
     }
     for &(a, b, min_d) in &lig.pb_intra_pairs {
@@ -162,7 +166,11 @@ pub fn is_pb_clash_free(rec: &Receptor, lig: &Ligand, coords: &[Vec3]) -> bool {
                 continue;
             }
             let is_metal = matches!(ra.ad, AD_ZN | AD_MG | AD_FE | AD_MN | AD_CA | AD_NONE);
-            let min_d = if is_metal { 1.6 } else { 0.75 * (r_lig + xs_radius(ra.xs)) };
+            let min_d = if is_metal {
+                1.6
+            } else {
+                0.75 * (r_lig + xs_radius(ra.xs))
+            };
             if math::dist_sqr(lp, ra.coords) < min_d * min_d {
                 return false;
             }
@@ -200,7 +208,12 @@ fn relax_pb_clash(
     let mut scratch = vec![[0.0; 3]; n_mov];
     let mut eval_obj = |c: &Conf, g: &mut [f64], st: &mut ligand::State| -> f64 {
         lig.set(c, st);
-        let mut e = direct.eval_deriv(&lig.keys[..n_mov], &st.coords[..n_mov], AUTHENTIC_V[1], &mut scratch);
+        let mut e = direct.eval_deriv(
+            &lig.keys[..n_mov],
+            &st.coords[..n_mov],
+            AUTHENTIC_V[1],
+            &mut scratch,
+        );
         st.grad.iter_mut().for_each(|x| *x = [0.0; 3]);
         st.grad[..n_mov].copy_from_slice(&scratch);
         e += pairs.eval_deriv(lig, st, AUTHENTIC_V);
@@ -229,7 +242,11 @@ fn relax_pb_clash(
             let r_lig = xs_radius(la.xs);
             let lp = st.coords[li];
             for &(rp, r_rec, is_metal) in &rec_heavy {
-                let thr = if is_metal { 1.6 + MARGIN } else { 0.75 * (r_lig + r_rec) + MARGIN };
+                let thr = if is_metal {
+                    1.6 + MARGIN
+                } else {
+                    0.75 * (r_lig + r_rec) + MARGIN
+                };
                 let r = math::sub(lp, rp);
                 let d2 = math::dot(r, r);
                 if d2 < thr * thr && d2 > 1e-12 {
@@ -317,7 +334,9 @@ pub struct DockProfilerReport {
 }
 
 impl DockProfilerReport {
-    pub fn total_ms(&self) -> f64 { self.total.as_secs_f64() * 1000.0 }
+    pub fn total_ms(&self) -> f64 {
+        self.total.as_secs_f64() * 1000.0
+    }
     pub fn to_lines(&self) -> Vec<String> {
         vec![
             format!("dock_total_ms={:.3}", self.total_ms()),
@@ -326,7 +345,10 @@ impl DockProfilerReport {
             format!("dock_search_ms={:.3}", self.search.as_secs_f64() * 1000.0),
             format!("dock_merge_ms={:.3}", self.merge.as_secs_f64() * 1000.0),
             format!("dock_refine_ms={:.3}", self.refine.as_secs_f64() * 1000.0),
-            format!("dock_final_scoring_ms={:.3}", self.final_scoring.as_secs_f64() * 1000.0),
+            format!(
+                "dock_final_scoring_ms={:.3}",
+                self.final_scoring.as_secs_f64() * 1000.0
+            ),
             format!("dock_receptor_atoms={}", self.receptor_atoms),
             format!("dock_ligand_atoms={}", self.ligand_atoms),
             format!("dock_ligand_dof={}", self.ligand_dof),
@@ -340,9 +362,15 @@ impl DockProfilerReport {
             format!("dock_objective_evals={}", self.objective_evals),
             format!("dock_local_search_ms={:.3}", self.local_search_ms),
             format!("dock_objective_set_ms={:.3}", self.objective_set_ms),
-            format!("dock_objective_receptor_ms={:.3}", self.objective_receptor_ms),
+            format!(
+                "dock_objective_receptor_ms={:.3}",
+                self.objective_receptor_ms
+            ),
             format!("dock_objective_pairs_ms={:.3}", self.objective_pairs_ms),
-            format!("dock_objective_derivative_ms={:.3}", self.objective_derivative_ms),
+            format!(
+                "dock_objective_derivative_ms={:.3}",
+                self.objective_derivative_ms
+            ),
         ]
     }
 }
@@ -353,13 +381,22 @@ pub fn dock(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> Vec<Pose> {
 }
 
 /// Run docking and collect phase timings from the production path.
-pub fn dock_profiled(rec: &Receptor, lig: &Ligand, cfg: &DockConfig) -> (Vec<Pose>, DockProfilerReport) {
+pub fn dock_profiled(
+    rec: &Receptor,
+    lig: &Ligand,
+    cfg: &DockConfig,
+) -> (Vec<Pose>, DockProfilerReport) {
     let mut report = DockProfilerReport::default();
     let poses = dock_with_profiler(rec, lig, cfg, Some(&mut report));
     (poses, report)
 }
 
-fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report: Option<&mut DockProfilerReport>) -> Vec<Pose> {
+fn dock_with_profiler(
+    rec: &Receptor,
+    lig: &Ligand,
+    cfg: &DockConfig,
+    mut report: Option<&mut DockProfilerReport>,
+) -> Vec<Pose> {
     let total_start = Instant::now();
     if let Some(r) = report.as_deref_mut() {
         r.receptor_atoms = rec.atoms.len();
@@ -401,13 +438,22 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
     let runs: Vec<(Vec<Output>, Vec<Output>, SearchStats)> = (0..cfg.exhaustiveness.max(1))
         .into_par_iter()
         .map(|task| {
-            let mut rng = StdRng::seed_from_u64(
-                cfg.seed.wrapping_mul(0x9E37_79B9).wrapping_add(task as u64),
-            );
+            let mut rng =
+                StdRng::seed_from_u64(cfg.seed.wrapping_mul(0x9E37_79B9).wrapping_add(task as u64));
             let (out, samples, stats) = monte_carlo_with_stats(
-                lig, &pairs, grids.as_ref(), dims.corner1(), dims.corner2(), &prm, &mut rng,
+                lig,
+                &pairs,
+                grids.as_ref(),
+                dims.corner1(),
+                dims.corner2(),
+                &prm,
+                &mut rng,
             );
-            (out, if collect_samples { samples } else { Vec::new() }, stats)
+            (
+                out,
+                if collect_samples { samples } else { Vec::new() },
+                stats,
+            )
         })
         .collect();
     let search_time = search_start.elapsed();
@@ -436,17 +482,34 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
         r.accepted_steps = search_stats.iter().map(|s| s.accepted_steps).sum();
         r.local_calls = search_stats.iter().map(|s| s.local_calls).sum();
         r.objective_evals = search_stats.iter().map(|s| s.objective_evals).sum();
-        r.local_search_ms = search_stats.iter().map(|s| s.local_time.as_secs_f64() * 1000.0).sum();
-        r.objective_set_ms = search_stats.iter().map(|s| s.objective_set.as_secs_f64() * 1000.0).sum();
-        r.objective_receptor_ms = search_stats.iter().map(|s| s.objective_receptor.as_secs_f64() * 1000.0).sum();
-        r.objective_pairs_ms = search_stats.iter().map(|s| s.objective_pairs.as_secs_f64() * 1000.0).sum();
-        r.objective_derivative_ms = search_stats.iter().map(|s| s.objective_derivative.as_secs_f64() * 1000.0).sum();
+        r.local_search_ms = search_stats
+            .iter()
+            .map(|s| s.local_time.as_secs_f64() * 1000.0)
+            .sum();
+        r.objective_set_ms = search_stats
+            .iter()
+            .map(|s| s.objective_set.as_secs_f64() * 1000.0)
+            .sum();
+        r.objective_receptor_ms = search_stats
+            .iter()
+            .map(|s| s.objective_receptor.as_secs_f64() * 1000.0)
+            .sum();
+        r.objective_pairs_ms = search_stats
+            .iter()
+            .map(|s| s.objective_pairs.as_secs_f64() * 1000.0)
+            .sum();
+        r.objective_derivative_ms = search_stats
+            .iter()
+            .map(|s| s.objective_derivative.as_secs_f64() * 1000.0)
+            .sum();
     }
 
     // Refine against the exact receptor with an escalating out-of-box slope (Vina family only).
     let refine_start = Instant::now();
     let mut st = lig.new_state();
-    let direct = precalc.as_ref().map(|p| DirectInter::new(rec, dims.clone(), p, 1e6));
+    let direct = precalc
+        .as_ref()
+        .map(|p| DirectInter::new(rec, dims.clone(), p, 1e6));
     let refine = !cfg.no_refine && direct.is_some();
     if refine {
         let direct = direct.as_ref().unwrap();
@@ -468,7 +531,11 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
         }
     }
     let refine_time = refine_start.elapsed();
-    let final_inter: &dyn Inter = if refine { direct.as_ref().unwrap() } else { grids.as_ref() };
+    let final_inter: &dyn Inter = if refine {
+        direct.as_ref().unwrap()
+    } else {
+        grids.as_ref()
+    };
 
     struct Scored {
         conf: Conf,
@@ -487,7 +554,12 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
             let flex = final_inter.eval(&lig.keys[nl..n_mov], &st.coords[nl..n_mov], v[1]);
             let inter = (all - flex) + pairs.eval_inter(lig, &st, v[2]);
             let intra = flex + pairs.eval_other(lig, &st, v[2]) + pairs.eval_lig(lig, &st, v[0]);
-            Scored { conf: o.conf.clone(), inter, intra, coords: st.coords[..n_mov].to_vec() }
+            Scored {
+                conf: o.conf.clone(),
+                inter,
+                intra,
+                coords: st.coords[..n_mov].to_vec(),
+            }
         })
         .collect();
     match kind {
@@ -501,7 +573,10 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
         .map(|s| {
             let affinity = match kind {
                 ScoringKind::Ad42 => s.inter + scoring::ad4_torsion_term(lig.torsdof as f64),
-                _ => scoring::conf_independent(s.inter + s.intra - intra_best, lig.num_tors_conf_indep),
+                _ => scoring::conf_independent(
+                    s.inter + s.intra - intra_best,
+                    lig.num_tors_conf_indep,
+                ),
             };
             Pose {
                 conf: s.conf,
@@ -519,8 +594,10 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
     let want_dump = cfg.dump_features.is_some();
     if want_lua || want_dump {
         use atom::{xs_is_acceptor, xs_is_donor};
-        use lua_score::{PmiScoreContext, PmiScoreFeatures, apply_lua_rescoring, eval_pmi_contacts,
-                        write_pmi_feature_dump, write_pmi_sample_dump};
+        use lua_score::{
+            PmiScoreContext, PmiScoreFeatures, apply_lua_rescoring, eval_pmi_contacts,
+            write_pmi_feature_dump, write_pmi_sample_dump,
+        };
 
         // Ligand-level static features (same across all poses)
         let mut num_heavy_atoms = 0usize;
@@ -529,8 +606,12 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
         for a in &lig.atoms[..nl] {
             if !a.is_hydrogen() {
                 num_heavy_atoms += 1;
-                if xs_is_donor(a.xs) { num_h_bond_donors += 1; }
-                if xs_is_acceptor(a.xs) { num_h_bond_acceptors += 1; }
+                if xs_is_donor(a.xs) {
+                    num_h_bond_donors += 1;
+                }
+                if xs_is_acceptor(a.xs) {
+                    num_h_bond_acceptors += 1;
+                }
             }
         }
 
@@ -580,15 +661,22 @@ fn dock_with_profiler(rec: &Receptor, lig: &Ligand, cfg: &DockConfig, mut report
 
         if let Some(ref dump_path) = cfg.dump_features {
             if let Err(e) = write_pmi_feature_dump(dump_path, &ctx, &items) {
-                panic!("failed to write PMI feature dump {}: {e}", dump_path.display());
+                panic!(
+                    "failed to write PMI feature dump {}: {e}",
+                    dump_path.display()
+                );
             }
-            let sample_path = std::path::PathBuf::from(format!("{}.samples.jsonl", dump_path.display()));
+            let sample_path =
+                std::path::PathBuf::from(format!("{}.samples.jsonl", dump_path.display()));
             let sample_items: Vec<(f64, Vec<Vec3>)> = sampled
                 .iter()
                 .map(|sample| (sample.e, sample.coords.clone()))
                 .collect();
             if let Err(e) = write_pmi_sample_dump(&sample_path, &ctx, &sample_items) {
-                panic!("failed to write PMI sample dump {}: {e}", sample_path.display());
+                panic!(
+                    "failed to write PMI sample dump {}: {e}",
+                    sample_path.display()
+                );
             }
         }
 

@@ -67,10 +67,17 @@ pub enum WaterModel {
 
 impl WaterModel {
     pub const fn name(self) -> &'static str {
-        match self { Self::Opc => "opc", Self::Tip3p => "tip3p", Self::Tip4p => "tip4p", Self::Spce => "spce" }
+        match self {
+            Self::Opc => "opc",
+            Self::Tip3p => "tip3p",
+            Self::Tip4p => "tip4p",
+            Self::Spce => "spce",
+        }
     }
 
-    pub const fn is_implemented(self) -> bool { matches!(self, Self::Opc) }
+    pub const fn is_implemented(self) -> bool {
+        matches!(self, Self::Opc)
+    }
 }
 
 // Constant parameters below are for the OPC solvent (JPCL, 2014, 5 (21), pp 3863-3871)

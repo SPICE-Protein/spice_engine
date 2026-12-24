@@ -15,7 +15,11 @@ use spice_engine::dock::gaff::ligand_from_generic;
 use spice_engine::dock::math::{Vec3, dist_sqr};
 use spice_engine::dock::*;
 
-fn heavy_automorphisms(atoms: &[AtomGeneric], bonds: &[BondGeneric], cap: usize) -> Vec<Vec<usize>> {
+fn heavy_automorphisms(
+    atoms: &[AtomGeneric],
+    bonds: &[BondGeneric],
+    cap: usize,
+) -> Vec<Vec<usize>> {
     let n = atoms.len();
     let mut sn_to_idx = HashMap::new();
     let mut heavy: Vec<usize> = Vec::new();
@@ -99,7 +103,9 @@ fn heavy_automorphisms(atoms: &[AtomGeneric], bonds: &[BondGeneric], cap: usize)
             }
         }
     }
-    dfs(0, &order, &sig, &by_sig, &adj, &mut map, &mut used, &mut out, cap);
+    dfs(
+        0, &order, &sig, &by_sig, &adj, &mut map, &mut used, &mut out, cap,
+    );
     if out.is_empty() {
         out.push((0..nh).collect());
     }
@@ -305,11 +311,21 @@ fn main() {
 
             total += 1;
             sum_time += dt;
-            if s1 < 2.0 { sym1_ok += 1; }
-            if g1 < 2.0 { gnn1_ok += 1; }
-            if c1 < 2.0 { cons1_ok += 1; }
-            if s5 < 2.0 { sym5_ok += 1; }
-            if s9 < 2.0 { sym9_ok += 1; }
+            if s1 < 2.0 {
+                sym1_ok += 1;
+            }
+            if g1 < 2.0 {
+                gnn1_ok += 1;
+            }
+            if c1 < 2.0 {
+                cons1_ok += 1;
+            }
+            if s5 < 2.0 {
+                sym5_ok += 1;
+            }
+            if s9 < 2.0 {
+                sym9_ok += 1;
+            }
 
             println!(
                 "{:<10} {:<16} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2}",
@@ -335,13 +351,31 @@ fn main() {
     if total > 0 {
         let pct = |k: usize| 100.0 * (k as f64) / (total as f64);
         println!("--- Cross-Docking Summary (pairs={total}) ---");
-        println!("Vina Sym Top-1 < 2.0 Å      : {sym1_ok}/{total} ({:.1}%)", pct(sym1_ok));
+        println!(
+            "Vina Sym Top-1 < 2.0 Å      : {sym1_ok}/{total} ({:.1}%)",
+            pct(sym1_ok)
+        );
         if use_gnina {
-            println!("GNINA Top-1 < 2.0 Å         : {gnn1_ok}/{total} ({:.1}%)", pct(gnn1_ok));
-            println!("Consensus Top-1 < 2.0 Å     : {cons1_ok}/{total} ({:.1}%)", pct(cons1_ok));
+            println!(
+                "GNINA Top-1 < 2.0 Å         : {gnn1_ok}/{total} ({:.1}%)",
+                pct(gnn1_ok)
+            );
+            println!(
+                "Consensus Top-1 < 2.0 Å     : {cons1_ok}/{total} ({:.1}%)",
+                pct(cons1_ok)
+            );
         }
-        println!("Sym Top-5 < 2.0 Å           : {sym5_ok}/{total} ({:.1}%)", pct(sym5_ok));
-        println!("Sym Top-9 < 2.0 Å           : {sym9_ok}/{total} ({:.1}%)", pct(sym9_ok));
-        println!("Mean time / pair            : {:.2} s", sum_time / total as f64);
+        println!(
+            "Sym Top-5 < 2.0 Å           : {sym5_ok}/{total} ({:.1}%)",
+            pct(sym5_ok)
+        );
+        println!(
+            "Sym Top-9 < 2.0 Å           : {sym9_ok}/{total} ({:.1}%)",
+            pct(sym9_ok)
+        );
+        println!(
+            "Mean time / pair            : {:.2} s",
+            sum_time / total as f64
+        );
     }
 }

@@ -795,7 +795,10 @@ pub fn read_metrics(
         || requested.contains(&Metric::M2)
         || need_margin
     {
-        Some(opts.reference_rg.unwrap_or_else(|| rg_val.unwrap_or_else(|| radius_of_gyration(engine))))
+        Some(
+            opts.reference_rg
+                .unwrap_or_else(|| rg_val.unwrap_or_else(|| radius_of_gyration(engine))),
+        )
     } else {
         None
     };
@@ -810,10 +813,8 @@ pub fn read_metrics(
     } else {
         None
     };
-    let ss_ref_slice: Option<&[(usize, usize)]> = opts
-        .reference_ss
-        .as_deref()
-        .or(ss_ref_owned.as_deref());
+    let ss_ref_slice: Option<&[(usize, usize)]> =
+        opts.reference_ss.as_deref().or(ss_ref_owned.as_deref());
 
     let ss_kept_val = if requested.contains(&Metric::M3)
         || requested.contains(&Metric::SecondaryStructureKeptCount)
@@ -1125,7 +1126,8 @@ pub fn read_metrics(
         }
     }
 
-    if requested.contains(&Metric::HydrogenBonds) || requested.contains(&Metric::HydrogenBondCount) {
+    if requested.contains(&Metric::HydrogenBonds) || requested.contains(&Metric::HydrogenBondCount)
+    {
         let atom_posits: Vec<_> = engine
             .state
             .atoms

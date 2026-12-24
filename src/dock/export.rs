@@ -66,7 +66,8 @@ fn cif_token(s: &str) -> String {
     if t.is_empty() {
         return ".".to_string();
     }
-    if t.contains(char::is_whitespace) || t.contains('\'') || t.contains('"') || t.starts_with('_') {
+    if t.contains(char::is_whitespace) || t.contains('\'') || t.contains('"') || t.starts_with('_')
+    {
         format!("'{}'", t.replace('\'', ""))
     } else {
         t.to_string()
@@ -138,9 +139,22 @@ pub fn mol_dock_to_mmcif(
     let n_models = poses.len().min(max_poses.max(1));
     let clean_id: String = entry_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let mut out = format!("data_{}\n#\n", if clean_id.is_empty() { "spice_dock" } else { &clean_id });
+    let mut out = format!(
+        "data_{}\n#\n",
+        if clean_id.is_empty() {
+            "spice_dock"
+        } else {
+            &clean_id
+        }
+    );
 
     out.push_str(
         "loop_\n\
@@ -167,7 +181,14 @@ pub fn mol_dock_to_mmcif(
              _spice_dock_pose.intra_kcal_mol\n",
         );
         for (idx, p) in poses.iter().take(n_models).enumerate() {
-            let _ = writeln!(out, "{} {:.3} {:.3} {:.3}", idx + 1, p.affinity, p.inter, p.intra);
+            let _ = writeln!(
+                out,
+                "{} {:.3} {:.3} {:.3}",
+                idx + 1,
+                p.affinity,
+                p.inter,
+                p.intra
+            );
         }
         out.push_str("#\n");
     }
@@ -197,7 +218,10 @@ pub fn mol_dock_to_mmcif(
                 );
             } else {
                 let aname = format!("{elem}{}", ai + 1);
-                push_atom_site(&mut out, "ATOM", serial, elem, &aname, "REC", "A", 1, 1, a.coords, 0.0, model_num);
+                push_atom_site(
+                    &mut out, "ATOM", serial, elem, &aname, "REC", "A", 1, 1, a.coords, 0.0,
+                    model_num,
+                );
             }
             serial += 1;
         }
@@ -210,7 +234,9 @@ pub fn mol_dock_to_mmcif(
             let pos = pose.coords.get(li).copied().unwrap_or(a.coords);
             let elem = ad_element(a.ad);
             let aname = format!("{elem}{}", li + 1);
-            push_atom_site(&mut out, "HETATM", serial, elem, &aname, "LIG", "L", 2, 1, pos, b_aff, model_num);
+            push_atom_site(
+                &mut out, "HETATM", serial, elem, &aname, "LIG", "L", 2, 1, pos, b_aff, model_num,
+            );
             serial += 1;
         }
     }
@@ -258,7 +284,10 @@ pub fn mol_dock_chimerax_script(cif_filename: &str, title: &str, multi_model: bo
     if multi_model {
         s.push_str("# Uncomment to play through all docked poses:\n# coordset #1 1,\n");
     }
-    let _ = writeln!(s, "# Uncomment to render a 300-DPI Nature-style figure:\n# save {png_name}.png width 2400 height 1800 supersample 4 transparentBackground false");
+    let _ = writeln!(
+        s,
+        "# Uncomment to render a 300-DPI Nature-style figure:\n# save {png_name}.png width 2400 height 1800 supersample 4 transparentBackground false"
+    );
     s
 }
 
@@ -296,9 +325,22 @@ pub fn ppi_dock_to_mmcif(
     let n_models = poses.len().min(max_poses.max(1));
     let clean_id: String = entry_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let mut out = format!("data_{}\n#\n", if clean_id.is_empty() { "spice_ppi" } else { &clean_id });
+    let mut out = format!(
+        "data_{}\n#\n",
+        if clean_id.is_empty() {
+            "spice_ppi"
+        } else {
+            &clean_id
+        }
+    );
 
     out.push_str(
         "loop_\n\
@@ -364,7 +406,11 @@ pub fn ppi_dock_to_mmcif(
         let model_num = m_idx + 1;
         for (ai, a) in rec.atoms.iter().enumerate() {
             let elem = xs_element(a.xs);
-            let aname = if a.atom_name.is_empty() { format!("{elem}{}", ai + 1) } else { a.atom_name.clone() };
+            let aname = if a.atom_name.is_empty() {
+                format!("{elem}{}", ai + 1)
+            } else {
+                a.atom_name.clone()
+            };
             push_atom_site(
                 &mut out,
                 "ATOM",
@@ -383,7 +429,11 @@ pub fn ppi_dock_to_mmcif(
         }
         for (li, a) in lig.atoms.iter().enumerate() {
             let elem = xs_element(a.xs);
-            let aname = if a.atom_name.is_empty() { format!("{elem}{}", li + 1) } else { a.atom_name.clone() };
+            let aname = if a.atom_name.is_empty() {
+                format!("{elem}{}", li + 1)
+            } else {
+                a.atom_name.clone()
+            };
             let pos = pose.coords.get(li).copied().unwrap_or(a.pos);
             push_atom_site(
                 &mut out,
@@ -405,7 +455,11 @@ pub fn ppi_dock_to_mmcif(
             if let Some(nat_coords) = native_lig_coords {
                 for (li, a) in lig.atoms.iter().enumerate() {
                     let elem = xs_element(a.xs);
-                    let aname = if a.atom_name.is_empty() { format!("{elem}{}", li + 1) } else { a.atom_name.clone() };
+                    let aname = if a.atom_name.is_empty() {
+                        format!("{elem}{}", li + 1)
+                    } else {
+                        a.atom_name.clone()
+                    };
                     let pos = nat_coords.get(li).copied().unwrap_or(a.pos);
                     push_atom_site(
                         &mut out,
@@ -459,7 +513,11 @@ pub fn ppi_dock_chimerax_script(cif_filename: &str, title: &str, has_native: boo
          color ((/A & (/B :< 4.5)) | (/B & (/A :< 4.5))) & ~C byhetero\n\
          # Inter-chain hydrogen bonds\n\
          hbonds /A restrict /B reveal true color #0f766e dashes 5 radius 0.05\n",
-        if has_native { " | C = Crystal reference ligand" } else { "" }
+        if has_native {
+            " | C = Crystal reference ligand"
+        } else {
+            ""
+        }
     );
     if has_native {
         s.push_str(

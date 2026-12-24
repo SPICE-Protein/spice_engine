@@ -133,15 +133,22 @@ impl ForceFieldSelection {
     pub fn validate_md_runtime(self) -> Result<(), ForceFieldError> {
         match self {
             Self::Amber19 | Self::Charmm36m => Ok(()),
-            Self::Martini3 => Err(ForceFieldError("martini3 is a bead force field and requires the coarse-grained runtime".into())),
+            Self::Martini3 => Err(ForceFieldError(
+                "martini3 is a bead force field and requires the coarse-grained runtime".into(),
+            )),
         }
     }
 
     pub fn load_md_params(self) -> Result<super::params::FfParamSet, ForceFieldError> {
         match self {
-            Self::Amber19 => super::params::FfParamSet::new_amber().map_err(|e| ForceFieldError(e.to_string())),
-            Self::Charmm36m => super::params::FfParamSet::new_charmm36m().map_err(|e| ForceFieldError(e.to_string())),
-            Self::Martini3 => Err(ForceFieldError("martini3 requires the coarse-grained runtime".into())),
+            Self::Amber19 => {
+                super::params::FfParamSet::new_amber().map_err(|e| ForceFieldError(e.to_string()))
+            }
+            Self::Charmm36m => super::params::FfParamSet::new_charmm36m()
+                .map_err(|e| ForceFieldError(e.to_string())),
+            Self::Martini3 => Err(ForceFieldError(
+                "martini3 requires the coarse-grained runtime".into(),
+            )),
         }
     }
 

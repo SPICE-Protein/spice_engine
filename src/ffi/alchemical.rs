@@ -6,9 +6,9 @@ use pyo3::types::PyDict;
 
 use super::engine::PyEngine;
 use crate::engine::md_core::alchemical::{
-    AlchemicalLegConfig, BoreschAnchors, BoreschRestraint, free_energy_bar,
-    free_energy_fep_backward, free_energy_fep_forward, free_energy_mbar_kcal,
-    run_decoupling_leg, statistical_inefficiency,
+    AlchemicalLegConfig, BoreschAnchors, BoreschRestraint, combine_abfe_cycle, free_energy_bar,
+    free_energy_fep_backward, free_energy_fep_forward, free_energy_mbar_kcal, run_decoupling_leg,
+    run_restraint_leg, statistical_inefficiency,
 };
 
 #[pyfunction]
@@ -98,6 +98,152 @@ pub fn py_boresch_analytical_correction(
     };
     rest.analytical_correction_off(temp_k)
         .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+pub(crate) fn run_abfe_dict<'py>(
+    complex_engine: &mut PyEngine,
+    solvent_engine: &mut PyEngine,
+    py: Python<'py>,
+    complex_mol_idx: usize,
+    solvent_mol_idx: usize,
+    anchors: Option<Vec<usize>>,
+    lambdas: Option<Vec<f64>>,
+    equil_steps: usize,
+    prod_steps: usize,
+    sample_interval: usize,
+    dt_ps: f32,
+    temp_k: f64,
+    k_r: f64,
+    k_ang: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut cfg = AlchemicalLegConfig::default();
+    if let Some(lams) = lambdas {
+        cfg.lambdas = lams;
+    }
+    cfg.equil_steps = equil_steps;
+    cfg.prod_steps = prod_steps;
+    cfg.sample_interval = sample_interval.max(1);
+    cfg.dt_ps = dt_ps;
+    cfg.temp_k = temp_k;
+
+    let solv = run_decoupling_leg(
+        &mut solvent_engine.engine.state,
+        &solvent_engine.engine.dev,
+        solvent_mol_idx,
+        &cfg,
+    )
+    .map_err(|e| PyValueError::new_err(format!("solvent decoupling failed: {e}")))?;
+
+    let complex = run_decoupling_leg(
+        &mut complex_engine.engine.state,
+        &complex_engine.engine.dev,
+        complex_mol_idx,
+        &cfg,
+    )
+    .map_err(|e| PyValueError::new_err(format!("complex decoupling failed: {e}")))?;
+
+    let n_atoms = complex_engine.engine.state.atoms.len();
+    let start = *complex_engine
+        .engine
+        .state
+        .mol_start_indices
+        .get(complex_mol_idx)
+        .ok_or_else(|| PyValueError::new_err("complex_mol_idx is out of range"))?;
+    let end = complex_engine
+        .engine
+        .state
+        .mol_start_indices
+        .get(complex_mol_idx + 1)
+        .copied()
+        .unwrap_or(n_atoms);
+    let mut rec_heavy = Vec::new();
+    let mut lig_heavy = Vec::new();
+    for (i, atom) in complex_engine.engine.state.atoms.iter().enumerate() {
+        if atom.element == na_seq::Element::Hydrogen {
+            continue;
+        }
+        if (start..end).contains(&i) {
+            lig_heavy.push((i, atom.posit));
+        } else {
+            rec_heavy.push((i, atom.posit));
+        }
+    }
+    let restraint = if let Some(indices) = anchors {
+        if indices.len() != 6 {
+            return Err(PyValueError::new_err(
+                "anchors must contain six atom indices",
+            ));
+        }
+        BoreschRestraint::from_positions(
+            BoreschAnchors {
+                r1: indices[0],
+                r2: indices[1],
+                r3: indices[2],
+                l1: indices[3],
+                l2: indices[4],
+                l3: indices[5],
+            },
+            &complex_engine
+                .engine
+                .state
+                .atoms
+                .iter()
+                .map(|a| a.posit)
+                .collect::<Vec<_>>(),
+            &complex_engine.engine.state.cell,
+            k_r,
+            k_ang,
+        )
+    } else {
+        BoreschRestraint::auto_select(&rec_heavy, &lig_heavy, &complex_engine.engine.state.cell)
+            .map(|mut r| {
+                r.k_r = k_r;
+                r.k_theta_a = k_ang;
+                r.k_theta_b = k_ang;
+                r.k_phi_a = k_ang;
+                r.k_phi_b = k_ang;
+                r.k_phi_c = k_ang;
+                r
+            })
+    }
+    .map_err(|e| PyValueError::new_err(format!("Boresch restraint setup failed: {e}")))?;
+
+    let restr = run_restraint_leg(
+        &mut complex_engine.engine.state,
+        &complex_engine.engine.dev,
+        complex_mol_idx,
+        &restraint,
+        &cfg,
+    )
+    .map_err(|e| PyValueError::new_err(format!("restraint turn-on failed: {e}")))?;
+    let correction = restraint
+        .analytical_correction_off(temp_k)
+        .map_err(|e| PyValueError::new_err(format!("Boresch correction failed: {e}")))?;
+    let abfe = combine_abfe_cycle(&solv, &complex, &restr, correction);
+
+    let d = PyDict::new(py);
+    d.set_item("dg_bind_mbar", abfe.dg_bind_mbar)?;
+    d.set_item("dg_bind_mbar_err", abfe.dg_bind_mbar_err)?;
+    d.set_item("dg_bind_ti", abfe.dg_bind_ti)?;
+    d.set_item("dg_bind_bar", abfe.dg_bind_bar)?;
+    d.set_item("dg_solv_decouple", abfe.dg_solv_decouple)?;
+    d.set_item("dg_complex_decouple", abfe.dg_complex_decouple)?;
+    d.set_item("dg_complex_restr_on", abfe.dg_complex_restr_on)?;
+    d.set_item("dg_restr_off_analytic", abfe.dg_restr_off_analytic)?;
+    d.set_item("anchors", restraint.anchors.as_array().to_vec())?;
+    d.set_item(
+        "solvent_min_adjacent_overlap",
+        solv.mbar.min_adjacent_overlap,
+    )?;
+    d.set_item(
+        "complex_min_adjacent_overlap",
+        complex.mbar.min_adjacent_overlap,
+    )?;
+    d.set_item(
+        "restraint_min_adjacent_overlap",
+        restr.mbar.min_adjacent_overlap,
+    )?;
+    Ok(d)
 }
 
 pub(crate) fn run_decoupling_dict<'py>(

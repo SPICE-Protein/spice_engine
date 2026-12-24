@@ -40,7 +40,12 @@ mod tests {
     fn contract_parses() {
         let mut resolve = wit_parser::Resolve::default();
         resolve.push_path(wit_file()).expect("WIT parses");
-        assert!(resolve.packages.iter().any(|(_, p)| p.name.to_string() == PACKAGE));
+        assert!(
+            resolve
+                .packages
+                .iter()
+                .any(|(_, p)| p.name.to_string() == PACKAGE)
+        );
     }
 
     #[test]

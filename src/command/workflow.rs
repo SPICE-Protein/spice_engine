@@ -3,10 +3,17 @@
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorPolicy { Stop, Continue }
+pub enum ErrorPolicy {
+    Stop,
+    Continue,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckpointPolicy { Never, OnError, Every(usize) }
+pub enum CheckpointPolicy {
+    Never,
+    OnError,
+    Every(usize),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowConfig {
@@ -18,7 +25,15 @@ pub struct WorkflowConfig {
 }
 
 impl Default for WorkflowConfig {
-    fn default() -> Self { Self { error_policy: ErrorPolicy::Stop, checkpoint_policy: CheckpointPolicy::Never, checkpoint_path: None, max_commands: 100_000, commands_seen: 0 } }
+    fn default() -> Self {
+        Self {
+            error_policy: ErrorPolicy::Stop,
+            checkpoint_policy: CheckpointPolicy::Never,
+            checkpoint_path: None,
+            max_commands: 100_000,
+            commands_seen: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,11 +59,27 @@ impl Condition {
 
 pub fn parse_condition(text: &str) -> Result<Condition, String> {
     let text = text.trim();
-    if text.eq_ignore_ascii_case("true") || text == "1" { return Ok(Condition::True); }
-    if text.eq_ignore_ascii_case("false") || text == "0" { return Ok(Condition::False); }
-    if let Some((a, b)) = text.split_once("!=") { return Ok(Condition::NotEquals(a.trim().to_string(), b.trim().to_string())); }
-    if let Some((a, b)) = text.split_once("==").or_else(|| text.split_once('=')) { return Ok(Condition::Equals(a.trim().to_string(), b.trim().to_string())); }
-    if !text.is_empty() { return Ok(Condition::Exists(text.to_string())); }
+    if text.eq_ignore_ascii_case("true") || text == "1" {
+        return Ok(Condition::True);
+    }
+    if text.eq_ignore_ascii_case("false") || text == "0" {
+        return Ok(Condition::False);
+    }
+    if let Some((a, b)) = text.split_once("!=") {
+        return Ok(Condition::NotEquals(
+            a.trim().to_string(),
+            b.trim().to_string(),
+        ));
+    }
+    if let Some((a, b)) = text.split_once("==").or_else(|| text.split_once('=')) {
+        return Ok(Condition::Equals(
+            a.trim().to_string(),
+            b.trim().to_string(),
+        ));
+    }
+    if !text.is_empty() {
+        return Ok(Condition::Exists(text.to_string()));
+    }
     Err("empty workflow condition".into())
 }
 
@@ -61,5 +92,12 @@ pub struct WorkflowReport {
 }
 
 impl WorkflowReport {
-    pub fn new() -> Self { Self { commands_seen: 0, commands_succeeded: 0, commands_failed: 0, stopped: false } }
+    pub fn new() -> Self {
+        Self {
+            commands_seen: 0,
+            commands_succeeded: 0,
+            commands_failed: 0,
+            stopped: false,
+        }
+    }
 }

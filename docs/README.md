@@ -9,6 +9,7 @@
 | **Python user** | `docs/guide.md` (quick start, common workflows) |
 | **TUI user** | `docs/tui_and_secs.md` (command reference, `.secs` scripting) |
 | **Docking user** | `docs/docking.md` (small-molecule & PPI workflows) |
+| **Free-energy user** | `docs/alchemical_fep.md` (FEP, TI, BAR, MBAR, Boresch, ABFE) |
 | **Custom scoring** | `docs/custom_scoring.md` (Lua API for docking scores) |
 | **Rust contributor** | Code comments + `tests/` integration tests |
 | **Release maintainer** | `docs/releasing.md` (tag workflow, wheels, TUI archives, checksums) |
@@ -20,6 +21,7 @@
 | `docs/guide.md` | **User guide**: Python API quick start, environment parameters, common workflows, stability scans, docking overview, free energy |
 | `docs/tui_and_secs.md` | **TUI & `.secs` reference**: CLI modes, keyboard shortcuts, all 40+ commands, metric names, example scripts |
 | `docs/docking.md` | **Molecular docking**: small-molecule docking with Vina/Vinardo/AD4.2, protein-protein blind/guided docking, GNINA CNN rescoring |
+| `docs/alchemical_fep.md` | **Alchemical free energy**: decoupling, TI/FEP/BAR/MBAR, Boresch restraints, ABFE, convergence checks, and benchmarks |
 | `docs/custom_scoring.md` | **Custom scoring**: Lua-based scoring functions for PPI docking, 20+ scoring features, export/import API |
 | `docs/web_demo.md` | **Browser build**: raw wasm ABI, loader contract, smoke tests, scalar/SIMD artifacts |
 | `docs/releasing.md` | **Release engineering**: tag-triggered Python packages, TUI archives, checksums, and preflight |
@@ -33,6 +35,7 @@
 - **Ensembles**: NVT (Langevin) and NPT (Monte-Carlo barostat)
 - **Environment knobs**: pH, temperature, pressure, ionic strength, divalent salts, redox, electric field, cosolvents
 - **Five metrics**: M1-M5 (potential, Rg, secondary structure, clashes, surface charge)
+- **Alchemical free energy**: staged decoupling, TI/FEP/BAR/MBAR, Boresch restraints, and ABFE
 
 ### APIs
 

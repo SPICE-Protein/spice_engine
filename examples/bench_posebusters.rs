@@ -16,7 +16,11 @@ use spice_engine::dock::gaff::ligand_from_generic;
 use spice_engine::dock::math::{Vec3, dist_sqr};
 use spice_engine::dock::*;
 
-fn heavy_automorphisms(atoms: &[AtomGeneric], bonds: &[BondGeneric], cap: usize) -> Vec<Vec<usize>> {
+fn heavy_automorphisms(
+    atoms: &[AtomGeneric],
+    bonds: &[BondGeneric],
+    cap: usize,
+) -> Vec<Vec<usize>> {
     let n = atoms.len();
     let mut sn_to_idx = HashMap::new();
     let mut heavy: Vec<usize> = Vec::new();
@@ -107,7 +111,9 @@ fn heavy_automorphisms(atoms: &[AtomGeneric], bonds: &[BondGeneric], cap: usize)
         }
     }
 
-    dfs(0, &order, &sig, &by_sig, &adj, &mut map, &mut used, &mut out, cap);
+    dfs(
+        0, &order, &sig, &by_sig, &adj, &mut map, &mut used, &mut out, cap,
+    );
     if out.is_empty() {
         out.push((0..nh).collect());
     }
@@ -201,9 +207,10 @@ impl PbChecker {
         let mut bonds = Vec::new();
         let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
         for b in &sdf.bonds {
-            if let (Some(&la), Some(&lb)) =
-                (sdf_sn_to_lig.get(&b.atom_0_sn), sdf_sn_to_lig.get(&b.atom_1_sn))
-            {
+            if let (Some(&la), Some(&lb)) = (
+                sdf_sn_to_lig.get(&b.atom_0_sn),
+                sdf_sn_to_lig.get(&b.atom_1_sn),
+            ) {
                 if la != lb {
                     let r0 = dist_sqr(lig.atoms[la].coords, lig.atoms[lb].coords).sqrt();
                     if la < lb {
@@ -327,7 +334,8 @@ fn main() {
                 i += 2;
             }
             "--ids" if i + 1 < args.len() => {
-                let txt = std::fs::read_to_string(&args[i + 1]).unwrap_or_else(|_| args[i + 1].clone());
+                let txt =
+                    std::fs::read_to_string(&args[i + 1]).unwrap_or_else(|_| args[i + 1].clone());
                 let set: std::collections::HashSet<String> = txt
                     .split(|c: char| c == ',' || c.is_whitespace())
                     .filter(|s| !s.is_empty())
@@ -368,7 +376,10 @@ fn main() {
         .filter(|p| {
             ids_filter
                 .as_ref()
-                .map(|set| p.file_name().is_some_and(|n| set.contains(&*n.to_string_lossy())))
+                .map(|set| {
+                    p.file_name()
+                        .is_some_and(|n| set.contains(&*n.to_string_lossy()))
+                })
                 .unwrap_or(true)
         })
         .collect();
@@ -448,9 +459,7 @@ fn main() {
                 max_c[d] = max_c[d].max(ref_coords[k][d]);
             }
         }
-        let lig_span = (0..3)
-            .map(|d| max_c[d] - min_c[d])
-            .fold(0.0f64, f64::max);
+        let lig_span = (0..3).map(|d| max_c[d] - min_c[d]).fold(0.0f64, f64::max);
         let box_side = (lig_span + 6.0).max(22.0).min(32.0);
         let mut cfg = DockConfig::new(center, [box_side, box_side, box_side]);
         cfg.exhaustiveness = cfg.adaptive_exhaustiveness(&lig);
@@ -573,10 +582,19 @@ fn main() {
         let med = rmsds[rmsds.len() / 2];
         let pct = |k: usize| 100.0 * (k as f64) / (evaluated as f64);
         println!("--- PoseBusters Summary (evaluated={evaluated}, skipped={skipped}) ---");
-        println!("Vina Sym Top-1 < 2.0 Å          : {sym1_ok}/{evaluated} ({:.1}%)", pct(sym1_ok));
+        println!(
+            "Vina Sym Top-1 < 2.0 Å          : {sym1_ok}/{evaluated} ({:.1}%)",
+            pct(sym1_ok)
+        );
         if use_gnina {
-            println!("GNINA Top-1 < 2.0 Å             : {gnn1_ok}/{evaluated} ({:.1}%)", pct(gnn1_ok));
-            println!("Consensus Top-1 < 2.0 Å         : {cons1_ok}/{evaluated} ({:.1}%)", pct(cons1_ok));
+            println!(
+                "GNINA Top-1 < 2.0 Å             : {gnn1_ok}/{evaluated} ({:.1}%)",
+                pct(gnn1_ok)
+            );
+            println!(
+                "Consensus Top-1 < 2.0 Å         : {cons1_ok}/{evaluated} ({:.1}%)",
+                pct(cons1_ok)
+            );
             println!(
                 "Consensus Top-1 < 2.0 Å & PB-OK : {cons1_pb_ok}/{evaluated} ({:.1}%)",
                 pct(cons1_pb_ok)
@@ -588,11 +606,23 @@ fn main() {
                 sum_gnn_t / evaluated as f64
             );
         } else {
-            println!("Vina Sym Top-1 < 2.0 Å & PB-OK  : {sym1_pb_ok}/{evaluated} ({:.1}%)", pct(sym1_pb_ok));
+            println!(
+                "Vina Sym Top-1 < 2.0 Å & PB-OK  : {sym1_pb_ok}/{evaluated} ({:.1}%)",
+                pct(sym1_pb_ok)
+            );
             println!("Median Vina Sym Top-1 RMSD      : {med:.2} Å");
-            println!("Mean dock time                  : {:.2} s", sum_dock_t / evaluated as f64);
+            println!(
+                "Mean dock time                  : {:.2} s",
+                sum_dock_t / evaluated as f64
+            );
         }
-        println!("Sym Top-5 < 2.0 Å               : {sym5_ok}/{evaluated} ({:.1}%)", pct(sym5_ok));
-        println!("Sym Top-9 < 2.0 Å               : {sym9_ok}/{evaluated} ({:.1}%)", pct(sym9_ok));
+        println!(
+            "Sym Top-5 < 2.0 Å               : {sym5_ok}/{evaluated} ({:.1}%)",
+            pct(sym5_ok)
+        );
+        println!(
+            "Sym Top-9 < 2.0 Å               : {sym9_ok}/{evaluated} ({:.1}%)",
+            pct(sym9_ok)
+        );
     }
 }
